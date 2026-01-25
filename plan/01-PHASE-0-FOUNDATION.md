@@ -20,9 +20,9 @@
 | Task | File | Decision |
 |------|------|----------|
 | [ ] **0.2.1** | `docs/architecture/ADR/001-monorepo-structure.md` | Turborepo + pnpm workspaces |
-| [ ] **0.2.2** | `docs/architecture/ADR/002-database-choice.md` | PostgreSQL via Supabase + TypeORM |
-| [ ] **0.2.3** | `docs/architecture/ADR/003-auth-strategy.md` | Supabase Auth with JWT |
-| [ ] **0.2.4** | `docs/architecture/ADR/004-realtime-sync.md` | Supabase Realtime channels |
+| [ ] **0.2.2** | `docs/architecture/ADR/002-database-choice.md` | PostgreSQL + Drizzle ORM |
+| [ ] **0.2.3** | `docs/architecture/ADR/003-auth-strategy.md` | NextAuth.js with credentials + JWT |
+| [ ] **0.2.4** | `docs/architecture/ADR/004-realtime-sync.md` | Socket.io WebSocket |
 | [ ] **0.2.5** | `docs/architecture/ADR/005-scd-type-2-implementation.md` | Trigger-based history tables |
 
 ---
@@ -423,10 +423,9 @@ POSTGRES_PASSWORD=gpd_dev_password
 POSTGRES_DB=gpd_dev
 DATABASE_URL=postgres://gpd:gpd_dev_password@localhost:5432/gpd_dev
 
-# Supabase (for production/staging - get from Supabase dashboard)
-# NEXT_PUBLIC_SUPABASE_URL=
-# NEXT_PUBLIC_SUPABASE_ANON_KEY=
-# SUPABASE_SERVICE_ROLE_KEY=
+# NextAuth.js
+NEXTAUTH_URL=http://localhost:3000
+NEXTAUTH_SECRET=your-secret-here-generate-with-openssl-rand-base64-32
 
 # App
 NEXT_PUBLIC_APP_URL=http://localhost:3000

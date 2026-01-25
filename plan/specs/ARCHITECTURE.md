@@ -29,8 +29,8 @@ A monorepo-based productivity application with Next.js backend serving web front
 │       │                       │                       │          │
 │       ▼                       ▼                       ▼          │
 │  ┌──────────┐          ┌──────────┐          ┌──────────┐       │
-│  │ Supabase │          │ Supabase │          │ Supabase │       │
-│  │   Auth   │          │    DB    │          │ Realtime │       │
+│  │ NextAuth │          │ Postgres │          │ Socket.io│       │
+│  │   (JWT)  │          │   (ORM)  │          │(Realtime)│       │
 │  └──────────┘          └──────────┘          └──────────┘       │
 │                                                                   │
 └───────────────────────────────────────────────────────────────────┘
@@ -44,8 +44,9 @@ A monorepo-based productivity application with Next.js backend serving web front
 |-------|------------|-----------|
 | **Monorepo** | Turborepo + pnpm | Fast builds, remote caching |
 | **Web/API** | Next.js 15+ (App Router) | Full-stack React, great DX |
-| **Database** | Supabase (PostgreSQL) | RLS, Realtime, Auth integration |
-| **Auth** | Supabase Auth | JWT tokens, OAuth, native SDKs |
+| **Database** | PostgreSQL + Drizzle ORM | Type-safe queries, easy migrations |
+| **Auth** | NextAuth.js v5 | Battle-tested, credentials + OAuth ready |
+| **Realtime** | Socket.io | Timer sync, reconnection handling |
 | **Validation** | Zod | Runtime + TypeScript inference |
 | **State** | Zustand + React Query | Lightweight, server state caching |
 | **UI** | shadcn/ui + Tailwind | Accessible, customizable |
@@ -59,15 +60,17 @@ A monorepo-based productivity application with Next.js backend serving web front
 ### Core Tables
 
 ```
-users (auth.users)     → user_profiles
-        │
-        ├── boards ──────→ lanes
-        │
-        ├── tasks ───────→ task_tags ←── tags
-        │       │
-        │       └── pomodoros
-        │
-        └── activity_log
+users ─────────────→ user_profiles
+  │
+  ├── sessions (NextAuth)
+  │
+  ├── boards ──────→ lanes
+  │
+  ├── tasks ───────→ task_tags ←── tags
+  │       │
+  │       └── pomodoros
+  │
+  └── activity_log
 ```
 
 ### SCD Type 2 Implementation
@@ -132,15 +135,33 @@ URL-based: `/api/v1/...`
 
 ## 5. Real-time Architecture
 
-### Supabase Realtime Channels
+### Socket.io Namespaces
 
-1. **Pomodoro Sync** (`pomodoro:{userId}`)
+1. **Pomodoro Sync** (`/pomodoro`)
+   - Room per user: `user:{userId}`
    - Broadcast timer state across devices
    - Presence tracking for connected devices
 
-2. **Task Changes** (`tasks:{userId}`)
-   - Postgres changes subscription
-   - Invalidate React Query cache on changes
+2. **Task Updates** (`/tasks`)
+   - Room per user: `user:{userId}`
+   - Emit on task CRUD operations
+   - Invalidate React Query cache on events
+
+### Events
+
+```typescript
+// Server → Client
+'timer:state'     // { taskId, remaining, status, startedAt }
+'timer:complete'  // { taskId, pomodoroId }
+'task:updated'    // { taskId, changes }
+'task:deleted'    // { taskId }
+
+// Client → Server
+'timer:start'     // { taskId }
+'timer:pause'     // { }
+'timer:resume'    // { }
+'timer:stop'      // { }
+```
 
 ### Conflict Resolution
 - Last-Write-Wins with version vectors
@@ -158,18 +179,19 @@ Layer 1: Transport Security
 └── Certificate pinning (native apps)
 
 Layer 2: Authentication
-├── JWT with 1-hour expiry
-├── Refresh tokens (7 days)
-└── Secure token storage (Keychain)
+├── NextAuth.js session management
+├── JWT for API access (native clients)
+├── Secure token storage (Keychain)
+└── bcrypt password hashing (cost 12)
 
 Layer 3: Authorization
-├── Row Level Security (database)
-├── API middleware validation
-└── Resource ownership checks
+├── Middleware session validation
+├── API route guards
+└── Resource ownership checks (user_id FK)
 
 Layer 4: Input Validation
 ├── Zod schema validation
-├── Parameterized queries
+├── Parameterized queries (Drizzle ORM)
 └── XSS prevention (React)
 
 Layer 5: Rate Limiting
@@ -229,11 +251,14 @@ CI/CD automatically regenerates clients when API routes change.
 | Component | Platform |
 |-----------|----------|
 | Web/API | Vercel (Edge + Serverless) |
-| Database | Supabase (managed PostgreSQL) |
-| Realtime | Supabase Realtime |
-| Auth | Supabase Auth |
+| Database | Any PostgreSQL (local dev → managed prod) |
+| Realtime | Vercel or separate Node server for Socket.io |
 | macOS | Mac App Store + Direct (DMG) |
 | iOS | App Store + TestFlight |
+
+**Note:** Socket.io requires a persistent connection, so for production consider:
+- Self-hosted Node server (Railway, Render, Fly.io)
+- Or use Vercel with serverless WebSocket adapter
 
 ---
 
@@ -241,5 +266,5 @@ CI/CD automatically regenerates clients when API routes change.
 
 - **Error Tracking**: Sentry
 - **Uptime**: Vercel Analytics + custom health endpoint
-- **Database**: Supabase dashboard
-- **Logs**: Vercel logs + structured logging
+- **Database**: pg_stat_statements + connection pooling metrics
+- **Logs**: Vercel logs + structured logging (pino)

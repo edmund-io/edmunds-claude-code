@@ -654,7 +654,7 @@ Users capture tasks into an **Inbox** (GTD-style brain dump), then organize them
 - Timer appears in tab 2 within 2 seconds
 
 **Acceptance Criteria:**
-- [ ] Real-time sync via WebSocket/Supabase Realtime
+- [ ] Real-time sync via Socket.io WebSocket
 - [ ] State includes: remaining time, status, task
 - [ ] Pause/resume syncs
 - [ ] Stop syncs
