@@ -125,7 +125,7 @@ See [PRD.md](../specs/PRD.md) Section 4.3 for full acceptance criteria:
 | Column | Type | Constraints |
 |--------|------|-------------|
 | id | uuid | PK |
-| user_id | uuid | FK → auth.users(id), not null |
+| user_id | uuid | FK → users(id), not null |
 | name | varchar(100) | not null |
 | is_default | boolean | default false |
 | position | integer | default 0 |
@@ -152,47 +152,41 @@ Board: "My Board" (is_default: true)
   Lane: "Done" (position: 2, is_done_lane: true)
 ```
 
-### TypeORM Entity Signatures
+### Drizzle Schema
 
 ```typescript
-@Entity('boards')
-export class Board {
-  @PrimaryGeneratedColumn('uuid')
-  id: string;
+import { pgTable, uuid, varchar, integer, boolean, timestamp } from 'drizzle-orm/pg-core';
+import { relations } from 'drizzle-orm';
 
-  @Column('uuid')
-  userId: string;
+export const boards = pgTable('boards', {
+  id: uuid('id').primaryKey().defaultRandom(),
+  userId: uuid('user_id').references(() => users.id).notNull(),
+  name: varchar('name', { length: 100 }).notNull(),
+  isDefault: boolean('is_default').default(false).notNull(),
+  position: integer('position').default(0).notNull(),
+  isDeleted: boolean('is_deleted').default(false).notNull(),
+  createdAt: timestamp('created_at', { withTimezone: true }).defaultNow().notNull(),
+});
 
-  @Column({ type: 'varchar', length: 100 })
-  name: string;
+export const boardsRelations = relations(boards, ({ many }) => ({
+  lanes: many(lanes),
+}));
 
-  @Column({ type: 'boolean', default: false })
-  isDefault: boolean;
+export const lanes = pgTable('lanes', {
+  id: uuid('id').primaryKey().defaultRandom(),
+  boardId: uuid('board_id').references(() => boards.id).notNull(),
+  name: varchar('name', { length: 100 }).notNull(),
+  position: integer('position').default(0).notNull(),
+  isDoneLane: boolean('is_done_lane').default(false).notNull(),
+  createdAt: timestamp('created_at', { withTimezone: true }).defaultNow().notNull(),
+});
 
-  @OneToMany(() => Lane, lane => lane.board)
-  lanes: Lane[];
-}
-
-@Entity('lanes')
-export class Lane {
-  @PrimaryGeneratedColumn('uuid')
-  id: string;
-
-  @Column('uuid')
-  boardId: string;
-
-  @Column({ type: 'varchar', length: 100 })
-  name: string;
-
-  @Column({ type: 'integer', default: 0 })
-  position: number;
-
-  @Column({ type: 'boolean', default: false })
-  isDoneLane: boolean;
-
-  @ManyToOne(() => Board, board => board.lanes)
-  board: Board;
-}
+export const lanesRelations = relations(lanes, ({ one }) => ({
+  board: one(boards, {
+    fields: [lanes.boardId],
+    references: [boards.id],
+  }),
+}));
 ```
 
 ---
@@ -203,7 +197,7 @@ export class Lane {
 
 | Task | Description |
 |------|-------------|
-| 5.1.1 | Create board/lane TypeORM entities and migration |
+| 5.1.1 | Create board/lane Drizzle schema and migration |
 | 5.1.2 | Implement auto-create default board on registration |
 | 5.1.3 | Create `GET /api/v1/boards/{id}/lanes` route |
 | 5.1.4 | Create `/board` page component |

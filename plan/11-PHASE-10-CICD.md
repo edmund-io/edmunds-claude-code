@@ -140,11 +140,13 @@ jobs:
 
     services:
       postgres:
-        image: supabase/postgres:15.1.0.117
+        image: postgres:16
         env:
+          POSTGRES_USER: postgres
           POSTGRES_PASSWORD: postgres
+          POSTGRES_DB: gpd_test
         ports:
-          - 54322:5432
+          - 5432:5432
         options: >-
           --health-cmd pg_isready
           --health-interval 10s
@@ -168,10 +170,15 @@ jobs:
       - name: Install Playwright
         run: pnpm exec playwright install --with-deps chromium
 
-      - name: Setup Supabase
-        run: |
-          npx supabase start
-          npx supabase db reset
+      - name: Run database migrations
+        run: pnpm db:migrate
+        env:
+          DATABASE_URL: postgresql://postgres:postgres@localhost:5432/gpd_test
+
+      - name: Seed test database
+        run: pnpm db:seed
+        env:
+          DATABASE_URL: postgresql://postgres:postgres@localhost:5432/gpd_test
 
       - name: Build app
         run: pnpm build
@@ -179,8 +186,9 @@ jobs:
       - name: Run E2E tests
         run: pnpm test:e2e
         env:
-          NEXT_PUBLIC_SUPABASE_URL: http://localhost:54321
-          NEXT_PUBLIC_SUPABASE_ANON_KEY: ${{ secrets.SUPABASE_ANON_KEY }}
+          DATABASE_URL: postgresql://postgres:postgres@localhost:5432/gpd_test
+          NEXTAUTH_SECRET: test-secret-for-e2e-tests
+          NEXTAUTH_URL: http://localhost:3000
 
       - name: Upload test results
         uses: actions/upload-artifact@v4
@@ -299,7 +307,7 @@ jobs:
 | Task | Description |
 |------|-------------|
 | [ ] **10.2.1** | Configure Vercel project |
-| [ ] **10.2.2** | Set up production Supabase |
+| [ ] **10.2.2** | Set up production PostgreSQL database |
 | [ ] **10.2.3** | Configure environment variables |
 | [ ] **10.2.4** | Set up domain and SSL |
 
@@ -320,22 +328,34 @@ jobs:
 Set these in Vercel dashboard:
 
 ```
-# Supabase
-NEXT_PUBLIC_SUPABASE_URL=https://your-project.supabase.co
-NEXT_PUBLIC_SUPABASE_ANON_KEY=your-anon-key
-SUPABASE_SERVICE_ROLE_KEY=your-service-role-key
+# Database (PostgreSQL)
+DATABASE_URL=postgresql://user:password@host:5432/gpd_production
+
+# NextAuth.js
+NEXTAUTH_SECRET=your-production-secret
+NEXTAUTH_URL=https://gettingpomodorosdone.com
+
+# Socket.io (for realtime)
+SOCKET_SERVER_URL=wss://socket.gettingpomodorosdone.com
 
 # App
 NEXT_PUBLIC_APP_URL=https://gettingpomodorosdone.com
 ```
 
-### Supabase Production Setup
+### PostgreSQL Production Setup
 
-1. Create production Supabase project
-2. Run migrations: `supabase db push --db-url postgres://...`
-3. Enable RLS on all tables
-4. Configure auth settings (allowed URLs, email templates)
-5. Set up database backups
+1. Provision a managed PostgreSQL database (e.g., Neon, Railway, Supabase Postgres, AWS RDS)
+2. Run migrations: `pnpm db:migrate` with production `DATABASE_URL`
+3. Configure connection pooling (recommended for serverless)
+4. Set up database backups and point-in-time recovery
+5. Enable SSL for database connections
+
+### NextAuth.js Production Setup
+
+1. Generate a strong `NEXTAUTH_SECRET`: `openssl rand -base64 32`
+2. Configure OAuth providers (Google, GitHub) with production callback URLs
+3. Set up email provider for magic link authentication (optional)
+4. Configure session strategy (JWT recommended for serverless)
 
 ---
 
@@ -391,7 +411,8 @@ vercel --prod      # Deploy to production
 - [ ] Auto-deploy on main push
 - [ ] E2E tests run in CI
 - [ ] Client generation automated
-- [ ] Production Supabase configured
+- [ ] Production PostgreSQL configured
+- [ ] NextAuth.js configured for production
 - [ ] Environment variables set
 - [ ] Domain configured
 - [ ] SSL working

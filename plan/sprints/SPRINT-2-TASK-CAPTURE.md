@@ -186,7 +186,7 @@ See [PRD.md](../specs/PRD.md) Section 4.2 for full acceptance criteria:
 | Column | Type | Constraints |
 |--------|------|-------------|
 | id | uuid | PK, default uuid_generate_v4() |
-| user_id | uuid | FK → auth.users(id), not null |
+| user_id | uuid | FK → users(id), not null |
 | title | varchar(200) | not null |
 | description | text | nullable |
 | priority | varchar(20) | default 'medium', check in (low, medium, high, urgent) |
@@ -217,53 +217,43 @@ See [PRD.md](../specs/PRD.md) Section 4.2 for full acceptance criteria:
 | valid_to | timestamptz | nullable |
 | is_current | boolean | default false |
 | change_type | varchar(20) | created, updated, deleted |
-| changed_by | uuid | FK → auth.users(id) |
+| changed_by | uuid | FK → users(id) |
 
-### TypeORM Entity Signatures
+### Drizzle Schema
 
 ```typescript
-@Entity('tasks')
-export class Task {
-  @PrimaryGeneratedColumn('uuid')
-  id: string;
+import { pgTable, uuid, varchar, text, integer, boolean, timestamp } from 'drizzle-orm/pg-core';
+import { relations } from 'drizzle-orm';
 
-  @Column('uuid')
-  userId: string;
+export const tasks = pgTable('tasks', {
+  id: uuid('id').primaryKey().defaultRandom(),
+  userId: uuid('user_id').references(() => users.id).notNull(),
+  title: varchar('title', { length: 200 }).notNull(),
+  description: text('description'),
+  priority: varchar('priority', { length: 20 }).default('medium').notNull(),
+  status: varchar('status', { length: 20 }).default('inbox').notNull(),
+  estimatedPomodoros: integer('estimated_pomodoros'),
+  completedPomodoros: integer('completed_pomodoros').default(0).notNull(),
+  position: integer('position').default(0).notNull(),
+  boardId: uuid('board_id').references(() => boards.id),
+  laneId: uuid('lane_id').references(() => lanes.id),
+  isDeleted: boolean('is_deleted').default(false).notNull(),
+  deletedAt: timestamp('deleted_at', { withTimezone: true }),
+  createdAt: timestamp('created_at', { withTimezone: true }).defaultNow().notNull(),
+  updatedAt: timestamp('updated_at', { withTimezone: true }).defaultNow().notNull(),
+  completedAt: timestamp('completed_at', { withTimezone: true }),
+  version: integer('version').default(1).notNull(),
+});
 
-  @Column({ type: 'varchar', length: 200 })
-  title: string;
+export const tasksRelations = relations(tasks, ({ many }) => ({
+  taskTags: many(taskTags),
+}));
 
-  @Column({ type: 'text', nullable: true })
-  description: string | null;
-
-  @Column({ type: 'varchar', length: 20, default: 'medium' })
-  priority: 'low' | 'medium' | 'high' | 'urgent';
-
-  @Column({ type: 'varchar', length: 20, default: 'inbox' })
-  status: 'inbox' | 'active' | 'completed' | 'archived';
-
-  @Column({ type: 'integer', nullable: true })
-  estimatedPomodoros: number | null;
-
-  @Column({ type: 'integer', default: 0 })
-  completedPomodoros: number;
-
-  @Column({ type: 'integer', default: 0 })
-  position: number;
-
-  @Column({ type: 'boolean', default: false })
-  isDeleted: boolean;
-
-  @CreateDateColumn()
-  createdAt: Date;
-
-  @UpdateDateColumn()
-  updatedAt: Date;
-
-  @ManyToMany(() => Tag)
-  @JoinTable({ name: 'task_tags' })
-  tags: Tag[];
-}
+export const taskTags = pgTable('task_tags', {
+  taskId: uuid('task_id').references(() => tasks.id, { onDelete: 'cascade' }).notNull(),
+  tagId: uuid('tag_id').references(() => tags.id, { onDelete: 'cascade' }).notNull(),
+  createdAt: timestamp('created_at', { withTimezone: true }).defaultNow(),
+});
 ```
 
 ---

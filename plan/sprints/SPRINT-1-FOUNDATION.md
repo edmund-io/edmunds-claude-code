@@ -202,43 +202,51 @@ See [PRD.md](../specs/PRD.md) Section 4.1 for full acceptance criteria:
 
 ### Tables Required
 
-**users** (via Supabase Auth - auth.users)
-- Managed by Supabase Auth, no manual schema needed
-
-**user_profiles** (extends auth.users)
+**users** (managed by NextAuth.js)
 | Column | Type | Constraints |
 |--------|------|-------------|
-| id | uuid | PK, FK → auth.users(id) |
+| id | uuid | PK, default uuid_generate_v4() |
+| email | varchar(255) | unique, not null |
+| email_verified | timestamptz | nullable |
+| password_hash | text | not null |
 | display_name | varchar(100) | nullable |
 | avatar_url | text | nullable |
 | timezone | varchar(50) | default 'UTC' |
 | created_at | timestamptz | default now() |
 | updated_at | timestamptz | default now() |
 
-### TypeORM Entity
+**sessions** (managed by NextAuth.js)
+| Column | Type | Constraints |
+|--------|------|-------------|
+| id | uuid | PK |
+| session_token | text | unique, not null |
+| user_id | uuid | FK → users(id), not null |
+| expires | timestamptz | not null |
+
+### Drizzle Schema
 
 ```typescript
 // Signature only - implementation in sprint
-@Entity('user_profiles')
-export class UserProfile {
-  @PrimaryColumn('uuid')
-  id: string;
+import { pgTable, uuid, varchar, text, timestamp } from 'drizzle-orm/pg-core';
 
-  @Column({ type: 'varchar', length: 100, nullable: true })
-  displayName: string | null;
+export const users = pgTable('users', {
+  id: uuid('id').primaryKey().defaultRandom(),
+  email: varchar('email', { length: 255 }).unique().notNull(),
+  emailVerified: timestamp('email_verified', { withTimezone: true }),
+  passwordHash: text('password_hash').notNull(),
+  displayName: varchar('display_name', { length: 100 }),
+  avatarUrl: text('avatar_url'),
+  timezone: varchar('timezone', { length: 50 }).default('UTC'),
+  createdAt: timestamp('created_at', { withTimezone: true }).defaultNow(),
+  updatedAt: timestamp('updated_at', { withTimezone: true }).defaultNow(),
+});
 
-  @Column({ type: 'text', nullable: true })
-  avatarUrl: string | null;
-
-  @Column({ type: 'varchar', length: 50, default: 'UTC' })
-  timezone: string;
-
-  @CreateDateColumn()
-  createdAt: Date;
-
-  @UpdateDateColumn()
-  updatedAt: Date;
-}
+export const sessions = pgTable('sessions', {
+  id: uuid('id').primaryKey().defaultRandom(),
+  sessionToken: text('session_token').unique().notNull(),
+  userId: uuid('user_id').references(() => users.id).notNull(),
+  expires: timestamp('expires', { withTimezone: true }).notNull(),
+});
 ```
 
 ---
@@ -297,7 +305,7 @@ export class UserProfile {
 | 5.5.1 | Create `createRouteHandler()` middleware wrapper |
 | 5.5.2 | Create `ApiError` class and error response helpers |
 | 5.5.3 | Create auth middleware for protected routes |
-| 5.5.4 | Set up TypeORM connection and migrations |
+| 5.5.4 | Set up Drizzle ORM connection and migrations |
 | 5.5.5 | Create base layout with Header for authenticated pages |
 
 ---
@@ -360,4 +368,4 @@ export class UserProfile {
 - [ ] Logout clears session and redirects
 - [ ] Header shows logged-in user info
 - [ ] Rate limiting active on login
-- [ ] TypeORM migration runs cleanly
+- [ ] Drizzle migration runs cleanly

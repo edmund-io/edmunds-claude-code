@@ -35,7 +35,10 @@ let package = Package(
         ),
     ],
     dependencies: [
-        .package(url: "https://github.com/supabase-community/supabase-swift", from: "2.0.0"),
+        // Socket.io client for realtime
+        .package(url: "https://github.com/socketio/socket.io-client-swift", from: "16.0.0"),
+        // Keychain access for secure token storage
+        .package(url: "https://github.com/kishikawakatsumi/KeychainAccess", from: "4.2.0"),
     ],
     targets: [
         .target(
@@ -46,7 +49,8 @@ let package = Package(
             name: "GettingPomodorosDoneCore",
             dependencies: [
                 "GettingPomodorosDoneAPI",
-                .product(name: "Supabase", package: "supabase-swift"),
+                .product(name: "SocketIO", package: "socket.io-client-swift"),
+                .product(name: "KeychainAccess", package: "KeychainAccess"),
             ],
             path: "Sources/Core"
         ),
@@ -58,59 +62,177 @@ let package = Package(
 
 ```swift
 import Foundation
-import Supabase
+import KeychainAccess
 import Combine
 
 @MainActor
 public class AuthManager: ObservableObject {
-    private let client: SupabaseClient
+    private let api: GettingPomodorosDoneAPI
+    private let keychain = Keychain(service: "com.gettingpomodorosdone.auth")
 
-    @Published public var session: Session?
+    @Published public var currentUser: User?
     @Published public var isLoading = true
+    @Published public var isAuthenticated: Bool { currentUser != nil }
 
-    public init() {
-        self.client = SupabaseClient(
-            supabaseURL: URL(string: Config.supabaseURL)!,
-            supabaseKey: Config.supabaseAnonKey
-        )
+    private var accessToken: String? {
+        get { try? keychain.get("accessToken") }
+        set {
+            if let value = newValue {
+                try? keychain.set(value, key: "accessToken")
+            } else {
+                try? keychain.remove("accessToken")
+            }
+        }
+    }
 
+    public init(api: GettingPomodorosDoneAPI) {
+        self.api = api
         Task {
             await loadSession()
         }
     }
 
     private func loadSession() async {
+        guard let token = accessToken else {
+            isLoading = false
+            return
+        }
+
         do {
-            session = try await client.auth.session
+            api.setAuthToken(token)
+            currentUser = try await api.getCurrentUser()
         } catch {
-            print("No existing session: \(error)")
+            // Token expired or invalid
+            accessToken = nil
+            print("Session expired: \(error)")
         }
         isLoading = false
     }
 
     public func signIn(email: String, password: String) async throws {
-        let response = try await client.auth.signIn(
-            email: email,
-            password: password
-        )
-        session = response.session
+        let response = try await api.signIn(email: email, password: password)
+        accessToken = response.accessToken
+        api.setAuthToken(response.accessToken)
+        currentUser = response.user
     }
 
     public func signUp(email: String, password: String) async throws {
-        let response = try await client.auth.signUp(
-            email: email,
-            password: password
-        )
-        session = response.session
+        let response = try await api.signUp(email: email, password: password)
+        accessToken = response.accessToken
+        api.setAuthToken(response.accessToken)
+        currentUser = response.user
     }
 
     public func signOut() async throws {
-        try await client.auth.signOut()
-        session = nil
+        try await api.signOut()
+        accessToken = nil
+        api.clearAuthToken()
+        currentUser = nil
+    }
+}
+```
+
+### clients/shared-swift/Sources/Core/RealtimeManager.swift
+
+```swift
+import Foundation
+import SocketIO
+import Combine
+
+@MainActor
+public class RealtimeManager: ObservableObject {
+    private var manager: SocketManager?
+    private var socket: SocketIOClient?
+
+    @Published public var isConnected = false
+    @Published public var timerState: TimerState?
+
+    public let taskUpdated = PassthroughSubject<Task, Never>()
+    public let taskDeleted = PassthroughSubject<String, Never>()
+    public let pomodoroCompleted = PassthroughSubject<Pomodoro, Never>()
+
+    public init() {}
+
+    public func connect(serverURL: URL, token: String) {
+        manager = SocketManager(
+            socketURL: serverURL,
+            config: [
+                .log(false),
+                .compress,
+                .extraHeaders(["Authorization": "Bearer \(token)"])
+            ]
+        )
+
+        socket = manager?.defaultSocket
+
+        setupEventHandlers()
+        socket?.connect()
     }
 
-    public func signInWithApple() async throws {
-        // Apple Sign In implementation
+    public func disconnect() {
+        socket?.disconnect()
+        socket = nil
+        manager = nil
+        isConnected = false
+    }
+
+    private func setupEventHandlers() {
+        socket?.on(clientEvent: .connect) { [weak self] _, _ in
+            Task { @MainActor in
+                self?.isConnected = true
+            }
+        }
+
+        socket?.on(clientEvent: .disconnect) { [weak self] _, _ in
+            Task { @MainActor in
+                self?.isConnected = false
+            }
+        }
+
+        // Timer state updates
+        socket?.on("timer:state") { [weak self] data, _ in
+            guard let dict = data.first as? [String: Any],
+                  let state = try? TimerState(from: dict) else { return }
+            Task { @MainActor in
+                self?.timerState = state
+            }
+        }
+
+        // Task updates
+        socket?.on("task:updated") { [weak self] data, _ in
+            guard let dict = data.first as? [String: Any],
+                  let task = try? Task(from: dict) else { return }
+            self?.taskUpdated.send(task)
+        }
+
+        socket?.on("task:deleted") { [weak self] data, _ in
+            guard let taskId = data.first as? String else { return }
+            self?.taskDeleted.send(taskId)
+        }
+
+        // Pomodoro completion
+        socket?.on("timer:complete") { [weak self] data, _ in
+            guard let dict = data.first as? [String: Any],
+                  let pomodoro = try? Pomodoro(from: dict) else { return }
+            self?.pomodoroCompleted.send(pomodoro)
+        }
+    }
+
+    // Timer control methods
+    public func startTimer(taskId: String) {
+        socket?.emit("timer:start", ["taskId": taskId])
+    }
+
+    public func pauseTimer() {
+        socket?.emit("timer:pause")
+    }
+
+    public func resumeTimer() {
+        socket?.emit("timer:resume")
+    }
+
+    public func stopTimer() {
+        socket?.emit("timer:stop")
     }
 }
 ```
@@ -163,8 +285,8 @@ public class TaskRepository: ObservableObject {
         let tempTask = Task(
             id: UUID().uuidString,
             title: task.title,
-            status: .inbox,
-            // ... other fields
+            status: .inbox
+            // ... other fields with defaults
         )
         tasks.insert(tempTask, at: 0)
 
@@ -229,14 +351,31 @@ import GettingPomodorosDoneCore
 
 @main
 struct GettingPomodorosDoneApp: App {
-    @StateObject private var authManager = AuthManager()
+    @StateObject private var authManager: AuthManager
+    @StateObject private var realtimeManager = RealtimeManager()
     @StateObject private var appState = AppState()
+
+    init() {
+        let api = GettingPomodorosDoneAPI(baseURL: Config.apiURL)
+        _authManager = StateObject(wrappedValue: AuthManager(api: api))
+    }
 
     var body: some Scene {
         WindowGroup {
             ContentView()
                 .environmentObject(authManager)
+                .environmentObject(realtimeManager)
                 .environmentObject(appState)
+                .onAppear {
+                    // Connect to realtime when authenticated
+                    if authManager.isAuthenticated,
+                       let token = authManager.accessToken {
+                        realtimeManager.connect(
+                            serverURL: Config.socketURL,
+                            token: token
+                        )
+                    }
+                }
         }
         .commands {
             CommandGroup(after: .newItem) {
@@ -251,9 +390,10 @@ struct GettingPomodorosDoneApp: App {
         MenuBarExtra {
             MenuBarTimerView()
                 .environmentObject(appState)
+                .environmentObject(realtimeManager)
         } label: {
-            if let remaining = appState.pomodoroRemaining {
-                Text(formatTime(remaining))
+            if let state = realtimeManager.timerState, state.isActive {
+                Text(formatTime(state.remaining))
             } else {
                 Image(systemName: "timer")
             }
@@ -367,41 +507,47 @@ import SwiftUI
 import GettingPomodorosDoneCore
 
 struct PomodoroTimerView: View {
-    @EnvironmentObject var appState: AppState
+    @EnvironmentObject var realtimeManager: RealtimeManager
     @StateObject private var viewModel = PomodoroViewModel()
 
     var body: some View {
         VStack(spacing: 24) {
             // Timer display
-            Text(formatTime(viewModel.remainingSeconds))
+            Text(formatTime(realtimeManager.timerState?.remaining ?? 1500))
                 .font(.system(size: 72, weight: .light, design: .monospaced))
                 .monospacedDigit()
 
             // Task info
-            if let task = viewModel.activeTask {
-                Text(task.title)
+            if let taskTitle = realtimeManager.timerState?.taskTitle {
+                Text(taskTitle)
                     .font(.headline)
                     .foregroundStyle(.secondary)
             }
 
             // Controls
             HStack(spacing: 16) {
-                if viewModel.isActive {
-                    Button(action: viewModel.togglePause) {
+                if let state = realtimeManager.timerState, state.isActive {
+                    Button(action: {
+                        if state.isPaused {
+                            realtimeManager.resumeTimer()
+                        } else {
+                            realtimeManager.pauseTimer()
+                        }
+                    }) {
                         Label(
-                            viewModel.isPaused ? "Resume" : "Pause",
-                            systemImage: viewModel.isPaused ? "play.fill" : "pause.fill"
+                            state.isPaused ? "Resume" : "Pause",
+                            systemImage: state.isPaused ? "play.fill" : "pause.fill"
                         )
                     }
                     .buttonStyle(.bordered)
 
-                    Button(action: viewModel.stop) {
+                    Button(action: { realtimeManager.stopTimer() }) {
                         Label("Stop", systemImage: "stop.fill")
                     }
                     .buttonStyle(.bordered)
                     .tint(.red)
                 } else {
-                    Button(action: viewModel.start) {
+                    Button(action: { viewModel.showTaskPicker = true }) {
                         Label("Start Pomodoro", systemImage: "play.fill")
                     }
                     .buttonStyle(.borderedProminent)
@@ -410,11 +556,13 @@ struct PomodoroTimerView: View {
             }
         }
         .padding(32)
-        .onReceive(viewModel.$remainingSeconds) { remaining in
-            if remaining == 0 && viewModel.isActive {
-                // Completion
-                sendNotification()
-                playSound()
+        .onReceive(realtimeManager.pomodoroCompleted) { _ in
+            sendNotification()
+            playSound()
+        }
+        .sheet(isPresented: $viewModel.showTaskPicker) {
+            TaskPickerView { task in
+                realtimeManager.startTimer(taskId: task.id)
             }
         }
     }
@@ -554,9 +702,9 @@ struct TaskListView: View {
 - [ ] Swift package builds
 - [ ] macOS app launches
 - [ ] iOS app launches
-- [ ] Auth flow works on both platforms
+- [ ] Auth flow works on both platforms (JWT-based)
 - [ ] Tasks sync between web and native
-- [ ] Timer syncs in real-time
+- [ ] Timer syncs in real-time via Socket.io
 - [ ] Offline mode works
 - [ ] Menu bar widget shows timer
 - [ ] Push notifications work (iOS)

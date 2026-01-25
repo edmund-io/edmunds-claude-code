@@ -173,7 +173,7 @@ See [PRD.md](../specs/PRD.md) Section 4.4 for full acceptance criteria:
 | Column | Type | Constraints |
 |--------|------|-------------|
 | id | uuid | PK |
-| user_id | uuid | FK → auth.users(id), not null |
+| user_id | uuid | FK → users(id), not null |
 | task_id | uuid | FK → tasks(id), nullable |
 | status | varchar(20) | default 'running', check in (running, paused, completed, cancelled) |
 | duration_seconds | integer | default 1500 |
@@ -194,48 +194,44 @@ ON pomodoros (user_id)
 WHERE status IN ('running', 'paused');
 ```
 
-### TypeORM Entity Signature
+### Drizzle Schema
 
 ```typescript
-@Entity('pomodoros')
-@Index('idx_one_active_pomodoro', ['userId'], {
-  unique: true,
-  where: "status IN ('running', 'paused')"
-})
-export class Pomodoro {
-  @PrimaryGeneratedColumn('uuid')
-  id: string;
+import { pgTable, uuid, varchar, integer, text, timestamp, uniqueIndex } from 'drizzle-orm/pg-core';
+import { relations, sql } from 'drizzle-orm';
 
-  @Column('uuid')
-  userId: string;
+export const pomodoros = pgTable('pomodoros', {
+  id: uuid('id').primaryKey().defaultRandom(),
+  userId: uuid('user_id').references(() => users.id).notNull(),
+  taskId: uuid('task_id').references(() => tasks.id),
+  status: varchar('status', { length: 20 }).default('running').notNull(),
+  durationSeconds: integer('duration_seconds').default(1500).notNull(),
+  startedAt: timestamp('started_at', { withTimezone: true }).defaultNow().notNull(),
+  pausedAt: timestamp('paused_at', { withTimezone: true }),
+  completedAt: timestamp('completed_at', { withTimezone: true }),
+  cancelledAt: timestamp('cancelled_at', { withTimezone: true }),
+  totalPausedSeconds: integer('total_paused_seconds').default(0).notNull(),
+  notes: text('notes'),
+  interruptions: integer('interruptions').default(0).notNull(),
+  version: integer('version').default(1).notNull(),
+  createdAt: timestamp('created_at', { withTimezone: true }).defaultNow().notNull(),
+}, (table) => ({
+  // Only one active pomodoro per user (running or paused)
+  oneActivePomodoro: uniqueIndex('idx_one_active_pomodoro')
+    .on(table.userId)
+    .where(sql`status IN ('running', 'paused')`),
+}));
 
-  @Column({ type: 'uuid', nullable: true })
-  taskId: string | null;
-
-  @Column({ type: 'varchar', length: 20, default: 'running' })
-  status: 'running' | 'paused' | 'completed' | 'cancelled';
-
-  @Column({ type: 'integer', default: 1500 })
-  durationSeconds: number;
-
-  @Column({ type: 'timestamptz', default: () => 'NOW()' })
-  startedAt: Date;
-
-  @Column({ type: 'timestamptz', nullable: true })
-  pausedAt: Date | null;
-
-  @Column({ type: 'timestamptz', nullable: true })
-  completedAt: Date | null;
-
-  @Column({ type: 'timestamptz', nullable: true })
-  cancelledAt: Date | null;
-
-  @Column({ type: 'integer', default: 0 })
-  totalPausedSeconds: number;
-
-  @ManyToOne(() => Task)
-  task: Task;
-}
+export const pomodorosRelations = relations(pomodoros, ({ one }) => ({
+  task: one(tasks, {
+    fields: [pomodoros.taskId],
+    references: [tasks.id],
+  }),
+  user: one(users, {
+    fields: [pomodoros.userId],
+    references: [users.id],
+  }),
+}));
 ```
 
 ---
@@ -246,7 +242,7 @@ export class Pomodoro {
 
 | Task | Description |
 |------|-------------|
-| 5.1.1 | Create pomodoro TypeORM entity and migration |
+| 5.1.1 | Create pomodoro Drizzle schema and migration |
 | 5.1.2 | Create `PomodoroCreateSchema` (Zod) |
 | 5.1.3 | Create `POST /api/v1/pomodoros` route |
 | 5.1.4 | Implement `PomodoroRepository.create(userId, taskId, duration)` |

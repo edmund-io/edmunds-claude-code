@@ -1,23 +1,24 @@
 # Phase 2: Database & Backend Infrastructure
 
 **Dependencies:** Phase 1
-**Goal:** Set up PostgreSQL with TypeORM for migrations, entities, and repositories.
+**Goal:** Set up PostgreSQL with Drizzle ORM for migrations, schema, and type-safe queries.
 
 ---
 
 ## 2.1 Database Choice
 
-**Primary:** PostgreSQL via Supabase
-- Supabase provides hosted PostgreSQL with auth integration
-- We use TypeORM for migrations and entity management (not Supabase client directly)
-- Supabase Realtime still used for real-time sync features
+**Primary:** PostgreSQL (local dev via Docker, any managed provider for production)
 
-**Why TypeORM over Supabase Client:**
-- Proper migration system with versioning
-- Entity definitions with decorators
-- Repository pattern for data access
-- Type safety at the ORM level
-- Industry-standard approach for production apps
+**Why Drizzle ORM:**
+- Type-safe queries with TypeScript inference
+- SQL-like syntax (easy to read and debug)
+- Lightweight with minimal runtime overhead
+- Built-in migration system with `drizzle-kit`
+- Works great with Next.js and serverless
+
+**Local Development:**
+- PostgreSQL 16 via Docker (see Phase 0 docker-compose.yml)
+- Connection string swappable for production (Neon, Railway, AWS RDS, etc.)
 
 ---
 
@@ -25,42 +26,58 @@
 
 | Task | File | Description |
 |------|------|-------------|
-| [ ] **2.2.1** | `pnpm add typeorm pg reflect-metadata` | Install TypeORM dependencies |
-| [ ] **2.2.2** | `apps/web/typeorm.config.ts` | TypeORM data source configuration |
-| [ ] **2.2.3** | `.env.local` | Database connection string |
-| [ ] **2.2.4** | `apps/web/lib/db/data-source.ts` | Initialize TypeORM |
-| [ ] **2.2.5** | `tsconfig.json` | Enable decorators |
+| [ ] **2.2.1** | `pnpm add drizzle-orm postgres` | Install Drizzle + pg driver |
+| [ ] **2.2.2** | `pnpm add -D drizzle-kit` | Install Drizzle Kit for migrations |
+| [ ] **2.2.3** | `apps/web/drizzle.config.ts` | Drizzle Kit configuration |
+| [ ] **2.2.4** | `apps/web/src/db/index.ts` | Database client initialization |
+| [ ] **2.2.5** | `apps/web/src/db/schema/index.ts` | Schema barrel export |
 
-### TypeORM Configuration
+### Drizzle Configuration
 
-**apps/web/typeorm.config.ts** (for CLI migrations)
+**apps/web/drizzle.config.ts**
 ```typescript
-import { DataSource } from 'typeorm';
-import { config } from 'dotenv';
+import { defineConfig } from 'drizzle-kit';
 
-config({ path: '.env.local' });
-
-export default new DataSource({
-  type: 'postgres',
-  url: process.env.DATABASE_URL,
-  entities: ['src/entities/**/*.ts'],
-  migrations: ['src/migrations/**/*.ts'],
-  synchronize: false, // Never in production
-  logging: process.env.NODE_ENV === 'development',
+export default defineConfig({
+  schema: './src/db/schema',
+  out: './src/db/migrations',
+  dialect: 'postgresql',
+  dbCredentials: {
+    url: process.env.DATABASE_URL!,
+  },
+  verbose: true,
+  strict: true,
 });
+```
+
+### Database Client
+
+**apps/web/src/db/index.ts**
+```typescript
+import { drizzle } from 'drizzle-orm/postgres-js';
+import postgres from 'postgres';
+import * as schema from './schema';
+
+const connectionString = process.env.DATABASE_URL!;
+
+// For query purposes
+const queryClient = postgres(connectionString);
+export const db = drizzle(queryClient, { schema });
+
+// Export schema for use in queries
+export { schema };
 ```
 
 ### Environment Variables
 
 **.env.local**
 ```bash
-# Database
-DATABASE_URL=postgresql://postgres:password@localhost:54322/postgres
+# Database (local Docker)
+DATABASE_URL=postgres://gpd:gpd_dev_password@localhost:5432/gpd_dev
 
-# Supabase (for auth and realtime only)
-NEXT_PUBLIC_SUPABASE_URL=http://localhost:54321
-NEXT_PUBLIC_SUPABASE_ANON_KEY=your-local-anon-key
-SUPABASE_SERVICE_ROLE_KEY=your-local-service-key
+# NextAuth.js
+NEXTAUTH_URL=http://localhost:3000
+NEXTAUTH_SECRET=generate-with-openssl-rand-base64-32
 
 # App
 NEXT_PUBLIC_APP_URL=http://localhost:3000
@@ -68,114 +85,162 @@ NEXT_PUBLIC_APP_URL=http://localhost:3000
 
 ---
 
-## 2.3 Entity Definitions
+## 2.3 Schema Definitions
 
 | Task | File | Description |
 |------|------|-------------|
-| [ ] **2.3.1** | `apps/web/src/entities/UserProfile.ts` | User profile entity |
-| [ ] **2.3.2** | `apps/web/src/entities/Task.ts` | Task entity |
-| [ ] **2.3.3** | `apps/web/src/entities/Tag.ts` | Tag entity |
-| [ ] **2.3.4** | `apps/web/src/entities/Pomodoro.ts` | Pomodoro entity |
-| [ ] **2.3.5** | `apps/web/src/entities/Board.ts` | Board entity |
-| [ ] **2.3.6** | `apps/web/src/entities/Lane.ts` | Lane entity |
-| [ ] **2.3.7** | `apps/web/src/entities/ActivityLog.ts` | Activity log entity |
-| [ ] **2.3.8** | `apps/web/src/entities/TaskHistory.ts` | Task history entity (SCD Type 2) |
+| [ ] **2.3.1** | `apps/web/src/db/schema/users.ts` | Users and profiles |
+| [ ] **2.3.2** | `apps/web/src/db/schema/tasks.ts` | Tasks schema |
+| [ ] **2.3.3** | `apps/web/src/db/schema/tags.ts` | Tags and task_tags |
+| [ ] **2.3.4** | `apps/web/src/db/schema/pomodoros.ts` | Pomodoros schema |
+| [ ] **2.3.5** | `apps/web/src/db/schema/boards.ts` | Boards and lanes |
+| [ ] **2.3.6** | `apps/web/src/db/schema/activity.ts` | Activity log |
+| [ ] **2.3.7** | `apps/web/src/db/schema/history.ts` | SCD Type 2 history tables |
 
-### Entity Signatures
+### Schema Definitions
 
-See sprint documents for detailed entity definitions. Summary:
-
+**apps/web/src/db/schema/users.ts**
 ```typescript
-// UserProfile - extends Supabase auth.users
-@Entity('user_profiles')
-export class UserProfile {
-  @PrimaryColumn('uuid') id: string;
-  @Column({ nullable: true }) displayName: string | null;
-  @Column({ nullable: true }) avatarUrl: string | null;
-  @Column({ default: 'UTC' }) timezone: string;
-  @CreateDateColumn() createdAt: Date;
-  @UpdateDateColumn() updatedAt: Date;
-}
+import { pgTable, uuid, varchar, timestamp, text } from 'drizzle-orm/pg-core';
 
-// Task
-@Entity('tasks')
-export class Task {
-  @PrimaryGeneratedColumn('uuid') id: string;
-  @Column('uuid') userId: string;
-  @Column() title: string;
-  @Column({ nullable: true }) description: string | null;
-  @Column({ default: 'medium' }) priority: Priority;
-  @Column({ default: 'inbox' }) status: TaskStatus;
-  @Column({ nullable: true }) estimatedPomodoros: number | null;
-  @Column({ default: 0 }) completedPomodoros: number;
-  @Column({ default: 0 }) position: number;
-  @Column({ nullable: true }) boardId: string | null;
-  @Column({ nullable: true }) laneId: string | null;
-  @Column({ default: false }) isDeleted: boolean;
-  @CreateDateColumn() createdAt: Date;
-  @UpdateDateColumn() updatedAt: Date;
-  @Column({ nullable: true }) completedAt: Date | null;
-  @ManyToMany(() => Tag) @JoinTable() tags: Tag[];
-}
+export const users = pgTable('users', {
+  id: uuid('id').primaryKey().defaultRandom(),
+  email: varchar('email', { length: 255 }).notNull().unique(),
+  passwordHash: text('password_hash').notNull(),
+  displayName: varchar('display_name', { length: 100 }),
+  avatarUrl: text('avatar_url'),
+  timezone: varchar('timezone', { length: 50 }).default('UTC').notNull(),
+  createdAt: timestamp('created_at').defaultNow().notNull(),
+  updatedAt: timestamp('updated_at').defaultNow().notNull(),
+});
 
-// Tag
-@Entity('tags')
-@Unique(['userId', 'name'])
-export class Tag {
-  @PrimaryGeneratedColumn('uuid') id: string;
-  @Column('uuid') userId: string;
-  @Column() name: string;
-  @Column({ default: '#808080' }) color: string;
-  @CreateDateColumn() createdAt: Date;
-}
+// NextAuth.js sessions (if using database sessions)
+export const sessions = pgTable('sessions', {
+  id: uuid('id').primaryKey().defaultRandom(),
+  userId: uuid('user_id').notNull().references(() => users.id, { onDelete: 'cascade' }),
+  sessionToken: text('session_token').notNull().unique(),
+  expiresAt: timestamp('expires_at').notNull(),
+});
+```
 
-// Pomodoro
-@Entity('pomodoros')
-export class Pomodoro {
-  @PrimaryGeneratedColumn('uuid') id: string;
-  @Column('uuid') userId: string;
-  @Column({ nullable: true }) taskId: string | null;
-  @Column({ default: 'running' }) status: PomodoroStatus;
-  @Column({ default: 1500 }) durationSeconds: number;
-  @Column() startedAt: Date;
-  @Column({ nullable: true }) pausedAt: Date | null;
-  @Column({ nullable: true }) completedAt: Date | null;
-  @Column({ default: 0 }) totalPausedSeconds: number;
-  @ManyToOne(() => Task) task: Task;
-}
+**apps/web/src/db/schema/tasks.ts**
+```typescript
+import { pgTable, uuid, varchar, text, integer, boolean, timestamp, pgEnum } from 'drizzle-orm/pg-core';
+import { users } from './users';
+import { lanes } from './boards';
 
-// Board
-@Entity('boards')
-export class Board {
-  @PrimaryGeneratedColumn('uuid') id: string;
-  @Column('uuid') userId: string;
-  @Column() name: string;
-  @Column({ default: false }) isDefault: boolean;
-  @OneToMany(() => Lane, l => l.board) lanes: Lane[];
-}
+export const priorityEnum = pgEnum('priority', ['low', 'medium', 'high', 'urgent']);
+export const taskStatusEnum = pgEnum('task_status', ['inbox', 'active', 'completed']);
 
-// Lane
-@Entity('lanes')
-export class Lane {
-  @PrimaryGeneratedColumn('uuid') id: string;
-  @Column('uuid') boardId: string;
-  @Column() name: string;
-  @Column({ default: 0 }) position: number;
-  @Column({ default: false }) isDoneLane: boolean;
-  @ManyToOne(() => Board, b => b.lanes) board: Board;
-}
+export const tasks = pgTable('tasks', {
+  id: uuid('id').primaryKey().defaultRandom(),
+  userId: uuid('user_id').notNull().references(() => users.id, { onDelete: 'cascade' }),
+  title: varchar('title', { length: 200 }).notNull(),
+  description: text('description'),
+  priority: priorityEnum('priority').default('medium').notNull(),
+  status: taskStatusEnum('status').default('inbox').notNull(),
+  estimatedPomodoros: integer('estimated_pomodoros'),
+  completedPomodoros: integer('completed_pomodoros').default(0).notNull(),
+  position: integer('position').default(0).notNull(),
+  laneId: uuid('lane_id').references(() => lanes.id, { onDelete: 'set null' }),
+  isDeleted: boolean('is_deleted').default(false).notNull(),
+  version: integer('version').default(1).notNull(),
+  createdAt: timestamp('created_at').defaultNow().notNull(),
+  updatedAt: timestamp('updated_at').defaultNow().notNull(),
+  completedAt: timestamp('completed_at'),
+});
+```
 
-// ActivityLog
-@Entity('activity_log')
-export class ActivityLog {
-  @PrimaryGeneratedColumn('uuid') id: string;
-  @Column('uuid') userId: string;
-  @Column() entityType: string;
-  @Column('uuid') entityId: string;
-  @Column() action: string;
-  @Column({ type: 'jsonb', nullable: true }) changes: object | null;
-  @CreateDateColumn() createdAt: Date;
-}
+**apps/web/src/db/schema/tags.ts**
+```typescript
+import { pgTable, uuid, varchar, timestamp, primaryKey } from 'drizzle-orm/pg-core';
+import { users } from './users';
+import { tasks } from './tasks';
+
+export const tags = pgTable('tags', {
+  id: uuid('id').primaryKey().defaultRandom(),
+  userId: uuid('user_id').notNull().references(() => users.id, { onDelete: 'cascade' }),
+  name: varchar('name', { length: 50 }).notNull(),
+  color: varchar('color', { length: 7 }).default('#808080').notNull(),
+  createdAt: timestamp('created_at').defaultNow().notNull(),
+});
+
+export const taskTags = pgTable('task_tags', {
+  taskId: uuid('task_id').notNull().references(() => tasks.id, { onDelete: 'cascade' }),
+  tagId: uuid('tag_id').notNull().references(() => tags.id, { onDelete: 'cascade' }),
+}, (t) => ({
+  pk: primaryKey({ columns: [t.taskId, t.tagId] }),
+}));
+```
+
+**apps/web/src/db/schema/pomodoros.ts**
+```typescript
+import { pgTable, uuid, integer, timestamp, pgEnum } from 'drizzle-orm/pg-core';
+import { users } from './users';
+import { tasks } from './tasks';
+
+export const pomodoroStatusEnum = pgEnum('pomodoro_status', ['running', 'paused', 'completed', 'cancelled']);
+
+export const pomodoros = pgTable('pomodoros', {
+  id: uuid('id').primaryKey().defaultRandom(),
+  userId: uuid('user_id').notNull().references(() => users.id, { onDelete: 'cascade' }),
+  taskId: uuid('task_id').references(() => tasks.id, { onDelete: 'set null' }),
+  status: pomodoroStatusEnum('status').default('running').notNull(),
+  durationSeconds: integer('duration_seconds').default(1500).notNull(), // 25 min
+  startedAt: timestamp('started_at').defaultNow().notNull(),
+  pausedAt: timestamp('paused_at'),
+  completedAt: timestamp('completed_at'),
+  totalPausedSeconds: integer('total_paused_seconds').default(0).notNull(),
+});
+```
+
+**apps/web/src/db/schema/boards.ts**
+```typescript
+import { pgTable, uuid, varchar, integer, boolean, timestamp } from 'drizzle-orm/pg-core';
+import { users } from './users';
+
+export const boards = pgTable('boards', {
+  id: uuid('id').primaryKey().defaultRandom(),
+  userId: uuid('user_id').notNull().references(() => users.id, { onDelete: 'cascade' }),
+  name: varchar('name', { length: 100 }).notNull(),
+  isDefault: boolean('is_default').default(false).notNull(),
+  createdAt: timestamp('created_at').defaultNow().notNull(),
+});
+
+export const lanes = pgTable('lanes', {
+  id: uuid('id').primaryKey().defaultRandom(),
+  boardId: uuid('board_id').notNull().references(() => boards.id, { onDelete: 'cascade' }),
+  name: varchar('name', { length: 100 }).notNull(),
+  position: integer('position').default(0).notNull(),
+  isDoneLane: boolean('is_done_lane').default(false).notNull(),
+});
+```
+
+**apps/web/src/db/schema/activity.ts**
+```typescript
+import { pgTable, uuid, varchar, timestamp, jsonb } from 'drizzle-orm/pg-core';
+import { users } from './users';
+
+export const activityLog = pgTable('activity_log', {
+  id: uuid('id').primaryKey().defaultRandom(),
+  userId: uuid('user_id').notNull().references(() => users.id, { onDelete: 'cascade' }),
+  entityType: varchar('entity_type', { length: 50 }).notNull(), // 'task', 'pomodoro', etc.
+  entityId: uuid('entity_id').notNull(),
+  action: varchar('action', { length: 50 }).notNull(), // 'created', 'updated', 'deleted', etc.
+  changes: jsonb('changes'), // { field: { from: x, to: y } }
+  createdAt: timestamp('created_at').defaultNow().notNull(),
+});
+```
+
+**apps/web/src/db/schema/index.ts**
+```typescript
+// Barrel export all schema
+export * from './users';
+export * from './tasks';
+export * from './tags';
+export * from './pomodoros';
+export * from './boards';
+export * from './activity';
 ```
 
 ---
@@ -184,25 +249,25 @@ export class ActivityLog {
 
 | Task | File | Description |
 |------|------|-------------|
-| [ ] **2.4.1** | `1706000000000-InitialSchema.ts` | Core tables |
-| [ ] **2.4.2** | `1706000001000-CreateHistoryTables.ts` | SCD Type 2 history |
-| [ ] **2.4.3** | `1706000002000-CreateIndexes.ts` | Performance indexes |
-| [ ] **2.4.4** | `1706000003000-CreateTriggers.ts` | Auto-history triggers |
+| [ ] **2.4.1** | Generate initial migration | `pnpm drizzle-kit generate` |
+| [ ] **2.4.2** | Run migrations | `pnpm drizzle-kit migrate` |
+| [ ] **2.4.3** | Create indexes migration | Performance indexes |
+| [ ] **2.4.4** | Create history triggers | SCD Type 2 auto-tracking |
 
 ### Migration Commands
 
 ```bash
-# Generate migration from entity changes
-pnpm typeorm migration:generate -d apps/web/typeorm.config.ts src/migrations/MigrationName
+# Generate migration from schema changes
+pnpm drizzle-kit generate
 
-# Run migrations
-pnpm typeorm migration:run -d apps/web/typeorm.config.ts
+# Apply migrations to database
+pnpm drizzle-kit migrate
 
-# Revert last migration
-pnpm typeorm migration:revert -d apps/web/typeorm.config.ts
+# Open Drizzle Studio (visual DB browser)
+pnpm drizzle-kit studio
 
-# Show migration status
-pnpm typeorm migration:show -d apps/web/typeorm.config.ts
+# Push schema directly (dev only, no migration files)
+pnpm drizzle-kit push
 ```
 
 ### Package.json Scripts
@@ -210,69 +275,69 @@ pnpm typeorm migration:show -d apps/web/typeorm.config.ts
 ```json
 {
   "scripts": {
-    "db:migrate": "typeorm migration:run -d typeorm.config.ts",
-    "db:migrate:revert": "typeorm migration:revert -d typeorm.config.ts",
-    "db:migrate:generate": "typeorm migration:generate -d typeorm.config.ts",
-    "db:migrate:create": "typeorm migration:create",
-    "db:seed": "ts-node src/seeds/run.ts"
+    "db:generate": "drizzle-kit generate",
+    "db:migrate": "drizzle-kit migrate",
+    "db:push": "drizzle-kit push",
+    "db:studio": "drizzle-kit studio",
+    "db:seed": "tsx src/db/seeds/run.ts"
   }
 }
 ```
 
 ---
 
-## 2.5 Repository Pattern
+## 2.5 Query Examples
 
-| Task | File | Description |
-|------|------|-------------|
-| [ ] **2.5.1** | `apps/web/src/repositories/BaseRepository.ts` | Abstract base |
-| [ ] **2.5.2** | `apps/web/src/repositories/TaskRepository.ts` | Task operations |
-| [ ] **2.5.3** | `apps/web/src/repositories/TagRepository.ts` | Tag operations |
-| [ ] **2.5.4** | `apps/web/src/repositories/PomodoroRepository.ts` | Pomodoro operations |
-| [ ] **2.5.5** | `apps/web/src/repositories/UserProfileRepository.ts` | Profile operations |
-| [ ] **2.5.6** | `apps/web/src/repositories/ActivityRepository.ts` | Activity logging |
-
-### Repository Signatures
+Drizzle provides type-safe queries with SQL-like syntax:
 
 ```typescript
-// TaskRepository
-class TaskRepository {
-  create(userId: string, data: CreateTaskDto): Promise<Task>;
-  findById(id: string, userId: string): Promise<Task | null>;
-  findByUser(userId: string, filters: TaskFilters): Promise<Task[]>;
-  update(id: string, userId: string, data: UpdateTaskDto): Promise<Task>;
-  softDelete(id: string, userId: string): Promise<void>;
-  move(id: string, userId: string, status: string, laneId: string, position: number): Promise<Task>;
-}
+import { db, schema } from '@/db';
+import { eq, and, desc } from 'drizzle-orm';
 
-// PomodoroRepository
-class PomodoroRepository {
-  create(userId: string, taskId: string | null, duration: number): Promise<Pomodoro>;
-  findActive(userId: string): Promise<Pomodoro | null>;
-  findByTask(taskId: string): Promise<Pomodoro[]>;
-  pause(id: string, userId: string): Promise<Pomodoro>;
-  resume(id: string, userId: string): Promise<Pomodoro>;
-  complete(id: string, userId: string): Promise<Pomodoro>;
-  cancel(id: string, userId: string): Promise<Pomodoro>;
-}
+// Find tasks for a user
+const userTasks = await db
+  .select()
+  .from(schema.tasks)
+  .where(and(
+    eq(schema.tasks.userId, userId),
+    eq(schema.tasks.isDeleted, false)
+  ))
+  .orderBy(desc(schema.tasks.createdAt));
 
-// ActivityRepository
-class ActivityRepository {
-  log(entry: CreateActivityDto): Promise<ActivityLog>;
-  findByEntity(entityType: string, entityId: string): Promise<ActivityLog[]>;
-  findByUser(userId: string, from: Date, to: Date): Promise<ActivityLog[]>;
-}
+// Create a task
+const [newTask] = await db
+  .insert(schema.tasks)
+  .values({
+    userId,
+    title: 'My task',
+    priority: 'high',
+  })
+  .returning();
+
+// Update a task
+await db
+  .update(schema.tasks)
+  .set({ status: 'completed', completedAt: new Date() })
+  .where(eq(schema.tasks.id, taskId));
+
+// Join tasks with tags
+const tasksWithTags = await db
+  .select()
+  .from(schema.tasks)
+  .leftJoin(schema.taskTags, eq(schema.tasks.id, schema.taskTags.taskId))
+  .leftJoin(schema.tags, eq(schema.taskTags.tagId, schema.tags.id))
+  .where(eq(schema.tasks.userId, userId));
 ```
 
 ---
 
 ## 2.6 SCD Type 2 History
 
-For complete audit trail, task changes are recorded in `task_history`:
+For complete audit trail, task changes are recorded via PostgreSQL triggers:
 
-**Trigger-based Approach:**
+**Custom migration for triggers:**
 ```sql
--- PostgreSQL trigger (created in migration)
+-- Track task history automatically
 CREATE OR REPLACE FUNCTION track_task_history()
 RETURNS TRIGGER AS $$
 BEGIN
@@ -288,7 +353,9 @@ BEGIN
   -- Close previous record
   UPDATE task_history
   SET valid_to = NOW(), is_current = FALSE
-  WHERE task_id = NEW.id AND is_current = TRUE AND history_id != currval('task_history_history_id_seq');
+  WHERE task_id = NEW.id
+    AND is_current = TRUE
+    AND id != currval('task_history_id_seq');
 
   RETURN NEW;
 END;
@@ -305,14 +372,54 @@ FOR EACH ROW EXECUTE FUNCTION track_task_history();
 
 | Task | File | Description |
 |------|------|-------------|
-| [ ] **2.7.1** | `apps/web/src/seeds/run.ts` | Seed runner |
-| [ ] **2.7.2** | `apps/web/src/seeds/development.ts` | Dev seed data |
+| [ ] **2.7.1** | `apps/web/src/db/seeds/run.ts` | Seed runner |
+| [ ] **2.7.2** | `apps/web/src/db/seeds/development.ts` | Dev seed data |
 
 **Development Seed:**
-- Create test user (via Supabase Auth)
-- Create default board with 3 lanes
-- Create sample tasks across different states
-- Create sample tags
+```typescript
+// apps/web/src/db/seeds/development.ts
+import { db, schema } from '../index';
+import { hash } from 'bcrypt';
+
+export async function seedDevelopment() {
+  // Create test user
+  const passwordHash = await hash('password123', 12);
+  const [user] = await db.insert(schema.users).values({
+    email: 'test@example.com',
+    passwordHash,
+    displayName: 'Test User',
+  }).returning();
+
+  // Create default board with lanes
+  const [board] = await db.insert(schema.boards).values({
+    userId: user.id,
+    name: 'My Board',
+    isDefault: true,
+  }).returning();
+
+  const lanes = await db.insert(schema.lanes).values([
+    { boardId: board.id, name: 'To Do', position: 0 },
+    { boardId: board.id, name: 'In Progress', position: 1 },
+    { boardId: board.id, name: 'Done', position: 2, isDoneLane: true },
+  ]).returning();
+
+  // Create sample tags
+  const tags = await db.insert(schema.tags).values([
+    { userId: user.id, name: 'work', color: '#3B82F6' },
+    { userId: user.id, name: 'personal', color: '#10B981' },
+    { userId: user.id, name: 'urgent', color: '#EF4444' },
+  ]).returning();
+
+  // Create sample tasks
+  await db.insert(schema.tasks).values([
+    { userId: user.id, title: 'Review project requirements', status: 'inbox', priority: 'high' },
+    { userId: user.id, title: 'Set up development environment', status: 'active', laneId: lanes[0].id },
+    { userId: user.id, title: 'Write documentation', status: 'active', laneId: lanes[1].id, estimatedPomodoros: 4 },
+  ]);
+
+  console.log('Seed complete!');
+}
+```
 
 ---
 
@@ -320,15 +427,18 @@ FOR EACH ROW EXECUTE FUNCTION track_task_history();
 
 ```bash
 # All should succeed:
-pnpm db:migrate                  # Migrations run cleanly
-pnpm typeorm migration:show      # Shows all as executed
-pnpm db:seed                     # Seed data loads
+docker compose up -d postgres     # Start PostgreSQL
+pnpm db:generate                  # Generate migrations
+pnpm db:migrate                   # Run migrations
+pnpm db:seed                      # Load seed data
+pnpm db:studio                    # Open Drizzle Studio to verify
 ```
 
-- [ ] TypeORM configured and connected
-- [ ] All entities defined
-- [ ] All migrations created and run
-- [ ] Repository pattern implemented
-- [ ] History triggers active
+- [ ] Drizzle ORM configured and connected
+- [ ] All schema tables defined
+- [ ] Migrations generated and applied
+- [ ] Enums created (priority, status, pomodoro_status)
+- [ ] Foreign keys and indexes in place
+- [ ] History triggers active (if implementing SCD Type 2)
 - [ ] Seed data script working
-- [ ] Indexes created for query performance
+- [ ] Drizzle Studio accessible at localhost:4983

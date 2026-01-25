@@ -321,7 +321,7 @@ pnpm add -D eslint typescript-eslint @eslint/js eslint-plugin-react eslint-plugi
 | [ ] **0.5.1** | `docs/templates/COMPONENT.md` | React component template |
 | [ ] **0.5.2** | `docs/templates/API-ROUTE.md` | Next.js API route template |
 | [ ] **0.5.3** | `docs/templates/HOOK.md` | Custom hook template |
-| [ ] **0.5.4** | `docs/templates/ENTITY.md` | TypeORM entity template |
+| [ ] **0.5.4** | `docs/templates/SCHEMA.md` | Drizzle schema template |
 
 ---
 

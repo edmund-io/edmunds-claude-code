@@ -133,7 +133,7 @@ See [PRD.md](../specs/PRD.md) Section 4.2 for full acceptance criteria:
 | Column | Type | Constraints |
 |--------|------|-------------|
 | id | uuid | PK, default uuid_generate_v4() |
-| user_id | uuid | FK → auth.users(id), not null |
+| user_id | uuid | FK → users(id), not null |
 | name | varchar(50) | not null |
 | color | varchar(7) | default '#808080' |
 | created_at | timestamptz | default now() |
@@ -146,30 +146,25 @@ See [PRD.md](../specs/PRD.md) Section 4.2 for full acceptance criteria:
 | tag_id | uuid | PK, FK → tags(id) ON DELETE CASCADE |
 | created_at | timestamptz | default now() |
 
-### TypeORM Entity Signatures
+### Drizzle Schema
 
 ```typescript
-@Entity('tags')
-@Unique(['userId', 'name'])
-export class Tag {
-  @PrimaryGeneratedColumn('uuid')
-  id: string;
+import { pgTable, uuid, varchar, timestamp, unique } from 'drizzle-orm/pg-core';
+import { relations } from 'drizzle-orm';
 
-  @Column('uuid')
-  userId: string;
+export const tags = pgTable('tags', {
+  id: uuid('id').primaryKey().defaultRandom(),
+  userId: uuid('user_id').references(() => users.id).notNull(),
+  name: varchar('name', { length: 50 }).notNull(),
+  color: varchar('color', { length: 7 }).default('#808080').notNull(),
+  createdAt: timestamp('created_at', { withTimezone: true }).defaultNow().notNull(),
+}, (table) => ({
+  uniqueUserTag: unique().on(table.userId, table.name),
+}));
 
-  @Column({ type: 'varchar', length: 50 })
-  name: string;
-
-  @Column({ type: 'varchar', length: 7, default: '#808080' })
-  color: string;
-
-  @CreateDateColumn()
-  createdAt: Date;
-
-  @ManyToMany(() => Task, task => task.tags)
-  tasks: Task[];
-}
+export const tagsRelations = relations(tags, ({ many }) => ({
+  taskTags: many(taskTags),
+}));
 ```
 
 ---

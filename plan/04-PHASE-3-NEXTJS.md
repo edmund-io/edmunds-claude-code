@@ -9,7 +9,7 @@
 
 | Task | File | Description |
 |------|------|-------------|
-| [ ] **3.1.1** | `apps/web/` | Create Next.js 14+ project |
+| [ ] **3.1.1** | `apps/web/` | Create Next.js 15+ project |
 | [ ] **3.1.2** | `apps/web/next.config.js` | Next.js configuration |
 | [ ] **3.1.3** | `apps/web/tailwind.config.js` | Tailwind configuration |
 | [ ] **3.1.4** | `apps/web/postcss.config.js` | PostCSS config |
@@ -28,25 +28,34 @@
     "start": "next start",
     "lint": "next lint",
     "typecheck": "tsc --noEmit",
+    "db:generate": "drizzle-kit generate",
+    "db:migrate": "drizzle-kit migrate",
+    "db:studio": "drizzle-kit studio",
     "generate:openapi": "tsx lib/api/openapi/generate.ts"
   },
   "dependencies": {
     "@repo/shared": "workspace:*",
-    "@supabase/ssr": "^0.1.0",
-    "@supabase/supabase-js": "^2.39.0",
+    "next-auth": "^5.0.0-beta.25",
+    "@auth/drizzle-adapter": "^1.7.0",
+    "drizzle-orm": "^0.34.0",
+    "postgres": "^3.4.0",
     "@tanstack/react-query": "^5.17.0",
-    "next": "^14.1.0",
+    "next": "^15.0.0",
     "react": "^18.2.0",
     "react-dom": "^18.2.0",
     "zustand": "^4.5.0",
-    "zod": "^3.22.0"
+    "zod": "^3.22.0",
+    "bcrypt": "^5.1.0",
+    "socket.io-client": "^4.7.0"
   },
   "devDependencies": {
     "@repo/eslint-config": "workspace:*",
+    "@types/bcrypt": "^5.0.0",
     "@types/node": "^20.0.0",
     "@types/react": "^18.2.0",
     "@types/react-dom": "^18.2.0",
     "autoprefixer": "^10.4.0",
+    "drizzle-kit": "^0.27.0",
     "postcss": "^8.4.0",
     "tailwindcss": "^3.4.0",
     "typescript": "^5.3.0"
@@ -60,9 +69,6 @@
 /** @type {import('next').NextConfig} */
 const nextConfig = {
   transpilePackages: ['@repo/shared'],
-  experimental: {
-    serverActions: true,
-  },
   async headers() {
     return [
       {
@@ -182,6 +188,7 @@ export default function RootLayout({
 'use client';
 
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
+import { SessionProvider } from 'next-auth/react';
 import { useState } from 'react';
 
 export function Providers({ children }: { children: React.ReactNode }) {
@@ -198,9 +205,11 @@ export function Providers({ children }: { children: React.ReactNode }) {
   );
 
   return (
-    <QueryClientProvider client={queryClient}>
-      {children}
-    </QueryClientProvider>
+    <SessionProvider>
+      <QueryClientProvider client={queryClient}>
+        {children}
+      </QueryClientProvider>
+    </SessionProvider>
   );
 }
 ```
@@ -267,71 +276,163 @@ export function Providers({ children }: { children: React.ReactNode }) {
 
 ---
 
-## 3.3 Authentication Pages
+## 3.3 NextAuth.js Configuration
 
 | Task | File | Description |
 |------|------|-------------|
-| [ ] **3.3.1** | `apps/web/lib/auth/middleware.ts` | Auth middleware |
-| [ ] **3.3.2** | `apps/web/app/(auth)/login/page.tsx` | Login page |
-| [ ] **3.3.3** | `apps/web/app/(auth)/register/page.tsx` | Register page |
-| [ ] **3.3.4** | `apps/web/app/(auth)/forgot-password/page.tsx` | Password reset |
-| [ ] **3.3.5** | `apps/web/app/(auth)/callback/route.ts` | OAuth callback |
+| [ ] **3.3.1** | `apps/web/lib/auth/config.ts` | NextAuth configuration |
+| [ ] **3.3.2** | `apps/web/app/api/auth/[...nextauth]/route.ts` | Auth API route |
+| [ ] **3.3.3** | `apps/web/middleware.ts` | Auth middleware |
+| [ ] **3.3.4** | `apps/web/lib/auth/index.ts` | Auth helpers |
+
+### apps/web/lib/auth/config.ts
+
+```typescript
+import { DrizzleAdapter } from '@auth/drizzle-adapter';
+import bcrypt from 'bcrypt';
+import NextAuth, { type NextAuthConfig } from 'next-auth';
+import Credentials from 'next-auth/providers/credentials';
+import { db, schema } from '@/db';
+import { eq } from 'drizzle-orm';
+
+export const authConfig: NextAuthConfig = {
+  adapter: DrizzleAdapter(db),
+  session: {
+    strategy: 'jwt',
+  },
+  pages: {
+    signIn: '/login',
+    newUser: '/register',
+  },
+  providers: [
+    Credentials({
+      name: 'credentials',
+      credentials: {
+        email: { label: 'Email', type: 'email' },
+        password: { label: 'Password', type: 'password' },
+      },
+      async authorize(credentials) {
+        if (!credentials?.email || !credentials?.password) {
+          return null;
+        }
+
+        const [user] = await db
+          .select()
+          .from(schema.users)
+          .where(eq(schema.users.email, credentials.email as string))
+          .limit(1);
+
+        if (!user || !user.passwordHash) {
+          return null;
+        }
+
+        const passwordMatch = await bcrypt.compare(
+          credentials.password as string,
+          user.passwordHash
+        );
+
+        if (!passwordMatch) {
+          return null;
+        }
+
+        return {
+          id: user.id,
+          email: user.email,
+          name: user.displayName,
+        };
+      },
+    }),
+  ],
+  callbacks: {
+    async jwt({ token, user }) {
+      if (user) {
+        token.id = user.id;
+      }
+      return token;
+    },
+    async session({ session, token }) {
+      if (token && session.user) {
+        session.user.id = token.id as string;
+      }
+      return session;
+    },
+  },
+};
+
+export const { handlers, auth, signIn, signOut } = NextAuth(authConfig);
+```
+
+### apps/web/app/api/auth/[...nextauth]/route.ts
+
+```typescript
+import { handlers } from '@/lib/auth/config';
+
+export const { GET, POST } = handlers;
+```
 
 ### apps/web/middleware.ts
 
 ```typescript
-import { createServerClient, type CookieOptions } from '@supabase/ssr';
-import { NextResponse, type NextRequest } from 'next/server';
+import { auth } from '@/lib/auth/config';
+import { NextResponse } from 'next/server';
 
-export async function middleware(request: NextRequest) {
-  let response = NextResponse.next({
-    request: {
-      headers: request.headers,
-    },
-  });
+export default auth((req) => {
+  const isLoggedIn = !!req.auth;
+  const isOnDashboard = req.nextUrl.pathname.startsWith('/dashboard');
+  const isOnAuth = req.nextUrl.pathname === '/login' || req.nextUrl.pathname === '/register';
 
-  const supabase = createServerClient(
-    process.env.NEXT_PUBLIC_SUPABASE_URL!,
-    process.env.NEXT_PUBLIC_SUPABASE_ANON_KEY!,
-    {
-      cookies: {
-        get(name: string) {
-          return request.cookies.get(name)?.value;
-        },
-        set(name: string, value: string, options: CookieOptions) {
-          response.cookies.set({ name, value, ...options });
-        },
-        remove(name: string, options: CookieOptions) {
-          response.cookies.set({ name, value: '', ...options });
-        },
-      },
-    }
-  );
-
-  const {
-    data: { session },
-  } = await supabase.auth.getSession();
-
-  // Protected routes
-  if (!session && request.nextUrl.pathname.startsWith('/dashboard')) {
-    return NextResponse.redirect(new URL('/login', request.url));
+  // Protect dashboard routes
+  if (isOnDashboard && !isLoggedIn) {
+    return NextResponse.redirect(new URL('/login', req.url));
   }
 
   // Redirect logged-in users away from auth pages
-  if (session && (
-    request.nextUrl.pathname === '/login' ||
-    request.nextUrl.pathname === '/register'
-  )) {
-    return NextResponse.redirect(new URL('/dashboard/inbox', request.url));
+  if (isOnAuth && isLoggedIn) {
+    return NextResponse.redirect(new URL('/dashboard/inbox', req.url));
   }
 
-  return response;
-}
+  return NextResponse.next();
+});
 
 export const config = {
   matcher: ['/dashboard/:path*', '/login', '/register'],
 };
 ```
+
+### apps/web/lib/auth/index.ts
+
+```typescript
+import { auth } from './config';
+
+export async function getServerSession() {
+  return await auth();
+}
+
+export async function requireAuth() {
+  const session = await auth();
+  if (!session?.user) {
+    throw new Error('Unauthorized');
+  }
+  return session;
+}
+
+export async function getCurrentUser() {
+  const session = await auth();
+  return session?.user ?? null;
+}
+```
+
+---
+
+## 3.4 Authentication Pages
+
+| Task | File | Description |
+|------|------|-------------|
+| [ ] **3.4.1** | `apps/web/app/(auth)/login/page.tsx` | Login page |
+| [ ] **3.4.2** | `apps/web/app/(auth)/register/page.tsx` | Register page |
+| [ ] **3.4.3** | `apps/web/app/(auth)/forgot-password/page.tsx` | Password reset request |
+| [ ] **3.4.4** | `apps/web/components/auth/LoginForm.tsx` | Login form component |
+| [ ] **3.4.5** | `apps/web/components/auth/RegisterForm.tsx` | Register form component |
 
 ### apps/web/app/(auth)/login/page.tsx
 
@@ -355,22 +456,100 @@ export default function LoginPage() {
 }
 ```
 
+### apps/web/components/auth/LoginForm.tsx
+
+```tsx
+'use client';
+
+import { signIn } from 'next-auth/react';
+import { useRouter } from 'next/navigation';
+import { useState } from 'react';
+import { Button } from '@/components/ui/button';
+import { Input } from '@/components/ui/input';
+import { Label } from '@/components/ui/label';
+
+export function LoginForm() {
+  const router = useRouter();
+  const [error, setError] = useState<string | null>(null);
+  const [isLoading, setIsLoading] = useState(false);
+
+  async function onSubmit(e: React.FormEvent<HTMLFormElement>) {
+    e.preventDefault();
+    setIsLoading(true);
+    setError(null);
+
+    const formData = new FormData(e.currentTarget);
+    const email = formData.get('email') as string;
+    const password = formData.get('password') as string;
+
+    const result = await signIn('credentials', {
+      email,
+      password,
+      redirect: false,
+    });
+
+    if (result?.error) {
+      setError('Invalid email or password');
+      setIsLoading(false);
+      return;
+    }
+
+    router.push('/dashboard/inbox');
+    router.refresh();
+  }
+
+  return (
+    <form onSubmit={onSubmit} className="space-y-4">
+      {error && (
+        <div className="rounded-md bg-destructive/10 p-3 text-sm text-destructive">
+          {error}
+        </div>
+      )}
+      <div className="space-y-2">
+        <Label htmlFor="email">Email</Label>
+        <Input
+          id="email"
+          name="email"
+          type="email"
+          placeholder="you@example.com"
+          required
+          autoComplete="email"
+        />
+      </div>
+      <div className="space-y-2">
+        <Label htmlFor="password">Password</Label>
+        <Input
+          id="password"
+          name="password"
+          type="password"
+          required
+          autoComplete="current-password"
+        />
+      </div>
+      <Button type="submit" className="w-full" disabled={isLoading}>
+        {isLoading ? 'Signing in...' : 'Sign in'}
+      </Button>
+    </form>
+  );
+}
+```
+
 ---
 
-## 3.4 Dashboard Layout
+## 3.5 Dashboard Layout
 
 | Task | File | Description |
 |------|------|-------------|
-| [ ] **3.4.1** | `apps/web/app/(dashboard)/layout.tsx` | Protected layout |
-| [ ] **3.4.2** | `apps/web/components/layout/Header.tsx` | Header component |
-| [ ] **3.4.3** | `apps/web/components/layout/Sidebar.tsx` | Sidebar navigation |
-| [ ] **3.4.4** | `apps/web/components/layout/UserMenu.tsx` | User dropdown |
+| [ ] **3.5.1** | `apps/web/app/(dashboard)/layout.tsx` | Protected layout |
+| [ ] **3.5.2** | `apps/web/components/layout/Header.tsx` | Header component |
+| [ ] **3.5.3** | `apps/web/components/layout/Sidebar.tsx` | Sidebar navigation |
+| [ ] **3.5.4** | `apps/web/components/layout/UserMenu.tsx` | User dropdown |
 
 ### apps/web/app/(dashboard)/layout.tsx
 
 ```tsx
 import { redirect } from 'next/navigation';
-import { createServerSupabaseClient } from '@/lib/db/server';
+import { auth } from '@/lib/auth/config';
 import { Header } from '@/components/layout/Header';
 import { Sidebar } from '@/components/layout/Sidebar';
 
@@ -379,10 +558,9 @@ export default async function DashboardLayout({
 }: {
   children: React.ReactNode;
 }) {
-  const supabase = createServerSupabaseClient();
-  const { data: { session } } = await supabase.auth.getSession();
+  const session = await auth();
 
-  if (!session) {
+  if (!session?.user) {
     redirect('/login');
   }
 
@@ -457,6 +635,61 @@ export function Sidebar() {
 }
 ```
 
+### apps/web/components/layout/UserMenu.tsx
+
+```tsx
+'use client';
+
+import { signOut } from 'next-auth/react';
+import {
+  DropdownMenu,
+  DropdownMenuContent,
+  DropdownMenuItem,
+  DropdownMenuSeparator,
+  DropdownMenuTrigger,
+} from '@/components/ui/dropdown-menu';
+import { Avatar, AvatarFallback } from '@/components/ui/avatar';
+
+interface UserMenuProps {
+  user: {
+    name?: string | null;
+    email?: string | null;
+  };
+}
+
+export function UserMenu({ user }: UserMenuProps) {
+  const initials = user.name
+    ? user.name.split(' ').map(n => n[0]).join('').toUpperCase()
+    : user.email?.[0].toUpperCase() ?? '?';
+
+  return (
+    <DropdownMenu>
+      <DropdownMenuTrigger asChild>
+        <button className="flex items-center gap-2 rounded-full">
+          <Avatar>
+            <AvatarFallback>{initials}</AvatarFallback>
+          </Avatar>
+        </button>
+      </DropdownMenuTrigger>
+      <DropdownMenuContent align="end">
+        <div className="px-2 py-1.5 text-sm">
+          <p className="font-medium">{user.name ?? 'User'}</p>
+          <p className="text-muted-foreground">{user.email}</p>
+        </div>
+        <DropdownMenuSeparator />
+        <DropdownMenuItem asChild>
+          <a href="/dashboard/settings">Settings</a>
+        </DropdownMenuItem>
+        <DropdownMenuSeparator />
+        <DropdownMenuItem onClick={() => signOut({ callbackUrl: '/login' })}>
+          Sign out
+        </DropdownMenuItem>
+      </DropdownMenuContent>
+    </DropdownMenu>
+  );
+}
+```
+
 ---
 
 ## Verification Checklist
@@ -465,14 +698,16 @@ export function Sidebar() {
 # All should succeed:
 pnpm dev                    # Dev server starts
 # Visit http://localhost:3000 - landing page loads
-# Visit http://localhost:3000/login - redirects or shows login
-# Auth flow works
+# Visit http://localhost:3000/login - shows login form
+# Auth flow works with credentials
 ```
 
 - [ ] Next.js project created and builds
 - [ ] Tailwind CSS working
 - [ ] shadcn/ui components installed
-- [ ] Root layout with providers
+- [ ] Root layout with providers (SessionProvider, QueryClient)
+- [ ] NextAuth.js configured with credentials provider
 - [ ] Auth middleware protecting routes
 - [ ] Dashboard layout with sidebar
 - [ ] Login/Register pages created
+- [ ] User can sign in and access dashboard

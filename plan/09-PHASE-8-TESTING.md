@@ -74,22 +74,35 @@ vi.mock('next/navigation', () => ({
   useSearchParams: () => new URLSearchParams(),
 }));
 
-// Mock Supabase client
+// Mock Drizzle ORM database client
 vi.mock('@/lib/db/client', () => ({
-  createClient: () => ({
-    from: vi.fn(() => ({
-      select: vi.fn().mockReturnThis(),
-      insert: vi.fn().mockReturnThis(),
-      update: vi.fn().mockReturnThis(),
-      delete: vi.fn().mockReturnThis(),
-      eq: vi.fn().mockReturnThis(),
-      single: vi.fn().mockResolvedValue({ data: null, error: null }),
-    })),
-    auth: {
-      getUser: vi.fn().mockResolvedValue({ data: { user: null }, error: null }),
-      getSession: vi.fn().mockResolvedValue({ data: { session: null }, error: null }),
-    },
-  }),
+  db: {
+    select: vi.fn().mockReturnThis(),
+    from: vi.fn().mockReturnThis(),
+    where: vi.fn().mockReturnThis(),
+    insert: vi.fn().mockReturnThis(),
+    values: vi.fn().mockReturnThis(),
+    update: vi.fn().mockReturnThis(),
+    set: vi.fn().mockReturnThis(),
+    delete: vi.fn().mockReturnThis(),
+    returning: vi.fn().mockResolvedValue([]),
+    execute: vi.fn().mockResolvedValue([]),
+  },
+}));
+
+// Mock NextAuth.js
+vi.mock('next-auth/react', () => ({
+  useSession: vi.fn(() => ({
+    data: null,
+    status: 'unauthenticated',
+  })),
+  signIn: vi.fn(),
+  signOut: vi.fn(),
+  getSession: vi.fn().mockResolvedValue(null),
+}));
+
+vi.mock('next-auth', () => ({
+  getServerSession: vi.fn().mockResolvedValue(null),
 }));
 ```
 
@@ -413,7 +426,7 @@ describe('TaskCard', () => {
 | Task | File | Description |
 |------|------|-------------|
 | [ ] **8.3.1** | API route tests | Route handlers |
-| [ ] **8.3.2** | Database query tests | Supabase queries |
+| [ ] **8.3.2** | Database query tests | Drizzle ORM queries |
 
 ### apps/web/app/api/v1/tasks/__tests__/route.test.ts
 
@@ -422,31 +435,37 @@ import { describe, it, expect, vi, beforeEach } from 'vitest';
 import { NextRequest } from 'next/server';
 import { GET, POST } from '../route';
 
-// Mock Supabase
-const mockSupabase = {
-  from: vi.fn(() => mockSupabase),
-  select: vi.fn(() => mockSupabase),
-  insert: vi.fn(() => mockSupabase),
-  eq: vi.fn(() => mockSupabase),
-  order: vi.fn(() => mockSupabase),
-  range: vi.fn(() => mockSupabase),
-  single: vi.fn(),
-  auth: {
-    getUser: vi.fn(),
-  },
+// Mock Drizzle ORM database
+const mockDb = {
+  select: vi.fn().mockReturnThis(),
+  from: vi.fn().mockReturnThis(),
+  where: vi.fn().mockReturnThis(),
+  orderBy: vi.fn().mockReturnThis(),
+  limit: vi.fn().mockReturnThis(),
+  offset: vi.fn().mockReturnThis(),
+  insert: vi.fn().mockReturnThis(),
+  values: vi.fn().mockReturnThis(),
+  returning: vi.fn(),
+  execute: vi.fn(),
 };
 
-vi.mock('@/lib/db/server', () => ({
-  createServerSupabaseClient: () => mockSupabase,
+vi.mock('@/lib/db/client', () => ({
+  db: mockDb,
 }));
+
+// Mock NextAuth.js
+vi.mock('next-auth', () => ({
+  getServerSession: vi.fn(),
+}));
+
+import { getServerSession } from 'next-auth';
 
 describe('Tasks API', () => {
   beforeEach(() => {
     vi.clearAllMocks();
 
-    mockSupabase.auth.getUser.mockResolvedValue({
-      data: { user: { id: 'user-1' } },
-      error: null,
+    (getServerSession as any).mockResolvedValue({
+      user: { id: 'user-1', email: 'test@example.com' },
     });
   });
 
@@ -457,10 +476,7 @@ describe('Tasks API', () => {
         { id: '2', title: 'Task 2' },
       ];
 
-      mockSupabase.select.mockReturnValue({
-        ...mockSupabase,
-        then: (cb: any) => cb({ data: tasks, count: 2, error: null }),
-      });
+      mockDb.execute.mockResolvedValue(tasks);
 
       const request = new NextRequest('http://localhost:3000/api/v1/tasks');
       const response = await GET(request);
@@ -472,24 +488,18 @@ describe('Tasks API', () => {
     });
 
     it('filters by status', async () => {
-      mockSupabase.select.mockReturnValue({
-        ...mockSupabase,
-        then: (cb: any) => cb({ data: [], count: 0, error: null }),
-      });
+      mockDb.execute.mockResolvedValue([]);
 
       const request = new NextRequest(
         'http://localhost:3000/api/v1/tasks?status=inbox'
       );
       await GET(request);
 
-      expect(mockSupabase.eq).toHaveBeenCalledWith('status', 'inbox');
+      expect(mockDb.where).toHaveBeenCalled();
     });
 
     it('returns 401 without auth', async () => {
-      mockSupabase.auth.getUser.mockResolvedValue({
-        data: { user: null },
-        error: null,
-      });
+      (getServerSession as any).mockResolvedValue(null);
 
       const request = new NextRequest('http://localhost:3000/api/v1/tasks');
       const response = await GET(request);
@@ -502,10 +512,7 @@ describe('Tasks API', () => {
     it('creates a task', async () => {
       const newTask = { id: '1', title: 'New Task' };
 
-      mockSupabase.single.mockResolvedValue({
-        data: newTask,
-        error: null,
-      });
+      mockDb.returning.mockResolvedValue([newTask]);
 
       const request = new NextRequest('http://localhost:3000/api/v1/tasks', {
         method: 'POST',

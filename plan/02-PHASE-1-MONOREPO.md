@@ -29,9 +29,9 @@
     "test": "turbo test",
     "test:e2e": "turbo test:e2e",
     "clean": "turbo clean && rm -rf node_modules",
-    "db:migrate": "supabase db push",
-    "db:reset": "supabase db reset",
-    "db:types": "supabase gen types typescript --local > packages/shared/src/types/supabase.ts",
+    "db:generate": "pnpm --filter @repo/web drizzle-kit generate",
+    "db:migrate": "pnpm --filter @repo/web drizzle-kit migrate",
+    "db:studio": "pnpm --filter @repo/web drizzle-kit studio",
     "generate:openapi": "pnpm --filter web run generate:openapi",
     "generate:clients": "./scripts/generate-api-clients.sh"
   },
@@ -332,8 +332,6 @@ echo "Setting up development environment..."
 
 # Check prerequisites
 command -v pnpm >/dev/null 2>&1 || { echo "pnpm is required"; exit 1; }
-command -v supabase >/dev/null 2>&1 || { echo "supabase CLI is required"; exit 1; }
-
 # Install dependencies
 pnpm install
 
@@ -343,14 +341,15 @@ if [ ! -f .env.local ]; then
   echo "Created .env.local - please update with your values"
 fi
 
-# Start Supabase
-supabase start
+# Start Docker services (PostgreSQL)
+docker compose up -d postgres
+
+# Wait for PostgreSQL to be ready
+echo "Waiting for PostgreSQL..."
+sleep 3
 
 # Run migrations
-supabase db push
-
-# Generate types
-pnpm db:types
+pnpm db:migrate
 
 echo "Development environment ready!"
 echo "Run 'pnpm dev' to start the development server"

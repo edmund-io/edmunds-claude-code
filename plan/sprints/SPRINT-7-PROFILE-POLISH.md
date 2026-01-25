@@ -156,16 +156,25 @@ See [PRD.md](../specs/PRD.md) for full acceptance criteria:
 ### No New Tables
 
 This sprint uses existing tables:
-- `user_profiles` (display_name update)
+- `users` (display_name update)
 - `tasks` (tag filter)
 - `tags` (for filter UI)
 
 ### Password Reset
 
-Handled by Supabase Auth:
-- `auth.users` has built-in password reset
-- Reset tokens managed by Supabase
-- Email sent via Supabase email provider
+**password_reset_tokens**
+| Column | Type | Constraints |
+|--------|------|-------------|
+| id | uuid | PK |
+| user_id | uuid | FK → users(id), not null |
+| token | text | unique, not null |
+| expires_at | timestamptz | not null |
+| used_at | timestamptz | nullable |
+| created_at | timestamptz | default now() |
+
+Handled by NextAuth.js credentials provider:
+- Password reset tokens stored in database
+- Email sent via configured email provider (e.g., Resend, SendGrid)
 
 ---
 
@@ -202,7 +211,7 @@ Handled by Supabase Auth:
 |------|-------------|
 | 5.3.1 | Create `ForgotPasswordSchema` (Zod) |
 | 5.3.2 | Create `POST /api/v1/auth/forgot-password` route |
-| 5.3.3 | Integrate with Supabase Auth password reset |
+| 5.3.3 | Implement password reset token generation and email sending |
 | 5.3.4 | Create `/forgot-password` page component |
 | 5.3.5 | Create `ForgotPasswordForm` component |
 | 5.3.6 | Create `ResetPasswordSchema` (Zod) |
@@ -210,7 +219,7 @@ Handled by Supabase Auth:
 | 5.3.8 | Create `/reset-password` page component |
 | 5.3.9 | Create `ResetPasswordForm` component |
 | 5.3.10 | Add "Forgot password?" link to login page |
-| 5.3.11 | Configure Supabase email template (if needed) |
+| 5.3.11 | Configure email provider and password reset email template |
 | 5.3.12 | Write tests |
 
 ### 5.4 INB-10: Filter Inbox by Tag
@@ -318,7 +327,7 @@ WHERE user_id = :userId AND status = 'completed' AND is_deleted = false
 
 ## 8. Email Templates
 
-**Password Reset Email (Supabase):**
+**Password Reset Email:**
 ```
 Subject: Reset your Getting Pomodoros Done password
 
@@ -327,7 +336,7 @@ Hi,
 You requested to reset your password for Getting Pomodoros Done.
 
 Click this link to reset your password:
-{{ .ConfirmationURL }}
+{resetUrl}
 
 This link will expire in 1 hour.
 
@@ -336,6 +345,9 @@ If you didn't request this, you can safely ignore this email.
 Best,
 Getting Pomodoros Done
 ```
+
+**Implementation Note:**
+Use an email service like Resend, SendGrid, or Nodemailer to send emails. Configure the email provider in environment variables.
 
 ---
 

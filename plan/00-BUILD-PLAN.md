@@ -12,10 +12,10 @@ A GTD + Pomodoro productivity app with Next.js backend and native clients (macOS
 |-------|------------|-----------|
 | **Package Manager** | pnpm | Fast, disk-efficient, great monorepo support |
 | **Monorepo** | Turborepo | Incremental builds, remote caching |
-| **Web/API** | Next.js 14+ (App Router) | Full-stack React, great DX |
-| **Database** | PostgreSQL (Supabase) | Hosted, with auth integration |
-| **ORM** | TypeORM | Proper migrations, repository pattern |
-| **Auth** | Supabase Auth | JWT, session management |
+| **Web/API** | Next.js 15+ (App Router) | Full-stack React, great DX |
+| **Database** | PostgreSQL + Drizzle ORM | Type-safe queries, easy migrations |
+| **Auth** | NextAuth.js v5 | Battle-tested, credentials + OAuth ready |
+| **Realtime** | Socket.io | Timer sync across devices |
 | **Validation** | Zod | Runtime validation, TypeScript inference |
 | **State (Client)** | Zustand + React Query | Lightweight, server state caching |
 | **UI Components** | shadcn/ui + Tailwind | Accessible, customizable |
@@ -33,7 +33,7 @@ A GTD + Pomodoro productivity app with Next.js backend and native clients (macOS
 |-------|-------------|--------|
 | **0** | [Foundation & Standards](./01-PHASE-0-FOUNDATION.md) | Coding standards, ADRs |
 | **1** | [Monorepo Setup](./02-PHASE-1-MONOREPO.md) | pnpm + Turborepo configured |
-| **2** | [Database Infrastructure](./03-PHASE-2-DATABASE.md) | TypeORM + migrations |
+| **2** | [Database Infrastructure](./03-PHASE-2-DATABASE.md) | Drizzle ORM + migrations |
 | **3** | [Next.js Setup](./04-PHASE-3-NEXTJS.md) | App shell, auth middleware |
 
 ### Feature Sprints (MVP)
@@ -83,9 +83,10 @@ getting-pomodoros-done/
 │       ├── lib/                # Utilities
 │       ├── stores/             # Zustand stores
 │       └── src/
-│           ├── entities/       # TypeORM entities
-│           ├── repositories/   # Data access layer
-│           └── migrations/     # Database migrations
+│           └── db/             # Drizzle ORM
+│               ├── schema/     # Database schema
+│               ├── migrations/ # SQL migrations
+│               └── seeds/      # Seed data
 ├── clients/
 │   ├── macos/                  # macOS SwiftUI app (post-MVP)
 │   └── ios/                    # iOS SwiftUI app (post-MVP)
