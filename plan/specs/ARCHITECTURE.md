@@ -43,7 +43,7 @@ A monorepo-based productivity application with Next.js backend serving web front
 | Layer | Technology | Rationale |
 |-------|------------|-----------|
 | **Monorepo** | Turborepo + pnpm | Fast builds, remote caching |
-| **Web/API** | Next.js 14+ (App Router) | Full-stack React, great DX |
+| **Web/API** | Next.js 15+ (App Router) | Full-stack React, great DX |
 | **Database** | Supabase (PostgreSQL) | RLS, Realtime, Auth integration |
 | **Auth** | Supabase Auth | JWT tokens, OAuth, native SDKs |
 | **Validation** | Zod | Runtime + TypeScript inference |

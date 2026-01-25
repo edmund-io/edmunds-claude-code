@@ -325,6 +325,143 @@ pnpm add -D eslint typescript-eslint @eslint/js eslint-plugin-react eslint-plugi
 
 ---
 
+## 0.6 Local Development Environment
+
+**Goal:** Run `docker compose up` to start the entire development stack with hot-reload.
+
+| Task | File | Description |
+|------|------|-------------|
+| [ ] **0.6.1** | `docker-compose.yml` | Docker Compose configuration |
+| [ ] **0.6.2** | `Dockerfile.dev` | Development Dockerfile for Next.js |
+| [ ] **0.6.3** | `.env.example` | Environment variable template |
+
+### Docker Compose Configuration
+
+```yaml
+# docker-compose.yml
+services:
+  postgres:
+    image: postgres:16-alpine
+    container_name: gpd-postgres
+    restart: unless-stopped
+    environment:
+      POSTGRES_USER: ${POSTGRES_USER:-gpd}
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:-gpd_dev_password}
+      POSTGRES_DB: ${POSTGRES_DB:-gpd_dev}
+    ports:
+      - "5432:5432"
+    volumes:
+      - postgres_data:/var/lib/postgresql/data
+      - ./scripts/init-db.sql:/docker-entrypoint-initdb.d/init.sql:ro
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U ${POSTGRES_USER:-gpd}"]
+      interval: 10s
+      timeout: 5s
+      retries: 5
+
+  app:
+    build:
+      context: .
+      dockerfile: Dockerfile.dev
+    container_name: gpd-app
+    restart: unless-stopped
+    environment:
+      NODE_ENV: development
+      DATABASE_URL: postgres://${POSTGRES_USER:-gpd}:${POSTGRES_PASSWORD:-gpd_dev_password}@postgres:5432/${POSTGRES_DB:-gpd_dev}
+      NEXT_TELEMETRY_DISABLED: 1
+    ports:
+      - "3000:3000"
+    volumes:
+      # Mount source code for hot-reload
+      - .:/app
+      # Preserve node_modules from container (don't override with host)
+      - /app/node_modules
+      - /app/.next
+    depends_on:
+      postgres:
+        condition: service_healthy
+    command: pnpm dev
+
+volumes:
+  postgres_data:
+```
+
+### Development Dockerfile
+
+```dockerfile
+# Dockerfile.dev
+FROM node:22-alpine
+
+# Install pnpm
+RUN corepack enable && corepack prepare pnpm@latest --activate
+
+WORKDIR /app
+
+# Install dependencies first (for layer caching)
+COPY package.json pnpm-lock.yaml pnpm-workspace.yaml ./
+COPY packages/*/package.json ./packages/
+COPY apps/*/package.json ./apps/
+
+RUN pnpm install --frozen-lockfile
+
+# Copy source code (mounted as volume in dev, but needed for initial build)
+COPY . .
+
+EXPOSE 3000
+
+CMD ["pnpm", "dev"]
+```
+
+### Environment Template
+
+```bash
+# .env.example
+
+# Database (for local Docker development)
+POSTGRES_USER=gpd
+POSTGRES_PASSWORD=gpd_dev_password
+POSTGRES_DB=gpd_dev
+DATABASE_URL=postgres://gpd:gpd_dev_password@localhost:5432/gpd_dev
+
+# Supabase (for production/staging - get from Supabase dashboard)
+# NEXT_PUBLIC_SUPABASE_URL=
+# NEXT_PUBLIC_SUPABASE_ANON_KEY=
+# SUPABASE_SERVICE_ROLE_KEY=
+
+# App
+NEXT_PUBLIC_APP_URL=http://localhost:3000
+```
+
+### Usage
+
+```bash
+# Start everything
+docker compose up
+
+# Start in background
+docker compose up -d
+
+# View logs
+docker compose logs -f app
+
+# Stop
+docker compose down
+
+# Reset database (removes volume)
+docker compose down -v
+```
+
+### Required Versions
+
+| Tool | Version |
+|------|---------|
+| Docker | 24.x+ |
+| Docker Compose | 2.x (v2 plugin) |
+| Node.js | 22.x LTS |
+| pnpm | 9.x |
+
+---
+
 ## Verification Checklist
 
 Before moving to Phase 1:
@@ -334,3 +471,5 @@ Before moving to Phase 1:
 - [ ] ESLint/Prettier configs created
 - [ ] Git workflow defined
 - [ ] ADRs written for key decisions
+- [ ] Docker Compose runs successfully (`docker compose up`)
+- [ ] Next.js hot-reload works with mounted code
