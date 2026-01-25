@@ -41,8 +41,16 @@ Our coding standards are based on widely-adopted industry standards:
 | **Naming** | Based on Google TypeScript Style | [Google TS Guide](https://google.github.io/styleguide/tsguide.html) |
 | **API Design** | REST conventions + JSON:API inspired | [JSON:API](https://jsonapi.org/) |
 
-**ESLint Config:**
-We extend `eslint:recommended`, `@typescript-eslint/recommended`, and `plugin:react-hooks/recommended`.
+**Target Versions (as of Jan 2026):**
+| Tool | Version |
+|------|---------|
+| ESLint | 9.x (flat config) |
+| typescript-eslint | 8.x |
+| Prettier | 3.x |
+| TypeScript | 5.x |
+
+**ESLint Config (v9+ Flat Config):**
+We use `eslint.configs.recommended`, `tseslint.configs.recommended`, and `eslint-plugin-react-hooks`.
 
 ---
 
@@ -227,45 +235,80 @@ docs(readme): update setup instructions
 
 ## 0.4 ESLint & Prettier Configuration
 
+**Note:** ESLint 9+ uses the new "flat config" format (`eslint.config.mjs`) instead of the legacy `.eslintrc.*` format.
+
 | Task | File | Description |
 |------|------|-------------|
-| [ ] **0.4.1** | `packages/eslint-config/base.js` | Base ESLint rules |
-| [ ] **0.4.2** | `packages/eslint-config/react.js` | React-specific rules |
-| [ ] **0.4.3** | `.prettierrc` | Prettier configuration |
-| [ ] **0.4.4** | `.editorconfig` | Editor settings |
+| [ ] **0.4.1** | `eslint.config.mjs` | Root ESLint flat config |
+| [ ] **0.4.2** | `packages/eslint-config/base.mjs` | Shared base config |
+| [ ] **0.4.3** | `packages/eslint-config/react.mjs` | React-specific config |
+| [ ] **0.4.4** | `.prettierrc.json` | Prettier configuration |
+| [ ] **0.4.5** | `.editorconfig` | Editor settings |
 
-### ESLint Base Configuration
+### ESLint Flat Config (ESLint 9+)
 
 ```javascript
-// packages/eslint-config/base.js
-module.exports = {
-  extends: [
-    'eslint:recommended',
-    'plugin:@typescript-eslint/recommended',
-    'prettier', // Must be last
-  ],
-  rules: {
-    '@typescript-eslint/no-unused-vars': ['error', { argsIgnorePattern: '^_' }],
-    '@typescript-eslint/explicit-function-return-type': ['warn', {
-      allowExpressions: true,
-      allowTypedFunctionExpressions: true,
-    }],
-    '@typescript-eslint/no-explicit-any': 'error',
-    'no-console': ['warn', { allow: ['warn', 'error'] }],
+// eslint.config.mjs
+// @ts-check
+import eslint from '@eslint/js';
+import tseslint from 'typescript-eslint';
+import reactPlugin from 'eslint-plugin-react';
+import reactHooksPlugin from 'eslint-plugin-react-hooks';
+import prettierConfig from 'eslint-config-prettier';
+
+export default tseslint.config(
+  // Base configs
+  eslint.configs.recommended,
+  ...tseslint.configs.recommended,
+
+  // React
+  {
+    plugins: {
+      react: reactPlugin,
+      'react-hooks': reactHooksPlugin,
+    },
+    rules: {
+      ...reactHooksPlugin.configs.recommended.rules,
+    },
   },
-};
+
+  // Custom rules
+  {
+    rules: {
+      '@typescript-eslint/no-unused-vars': ['error', { argsIgnorePattern: '^_' }],
+      '@typescript-eslint/explicit-function-return-type': ['warn', {
+        allowExpressions: true,
+        allowTypedFunctionExpressions: true,
+      }],
+      '@typescript-eslint/no-explicit-any': 'error',
+      'no-console': ['warn', { allow: ['warn', 'error'] }],
+    },
+  },
+
+  // Prettier must be last (disables conflicting rules)
+  prettierConfig,
+);
+```
+
+### Required Packages
+
+```bash
+pnpm add -D eslint typescript-eslint @eslint/js eslint-plugin-react eslint-plugin-react-hooks eslint-config-prettier prettier
 ```
 
 ### Prettier Configuration
 
 ```json
-// .prettierrc
+// .prettierrc.json
 {
   "semi": true,
   "singleQuote": true,
   "tabWidth": 2,
-  "trailingComma": "es5",
-  "printWidth": 100
+  "trailingComma": "all",
+  "printWidth": 100,
+  "bracketSpacing": true,
+  "arrowParens": "avoid",
+  "plugins": ["prettier-plugin-tailwindcss"]
 }
 ```
 
